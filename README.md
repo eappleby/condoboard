@@ -7,7 +7,11 @@ Recurring duties roll forward to their next occurrence when you mark them
 done. Emails go out for the monthly summary, for responsibilities coming due,
 and for whoever is on a schedule such as the trash.
 
-Everything runs on free tiers:
+It also bills the owners. Common charges and other invoices are made on a
+schedule, emailed, and paid by bank or card through Stripe, with autopay.
+Each owner signs in and sees only their own apartment.
+
+Everything but Stripe's per payment fee runs on free tiers:
 
 * **Cloudflare Pages** hosts the site. It is static HTML, CSS and JavaScript
   with no build step, plus two small Pages Functions.
@@ -15,6 +19,8 @@ Everything runs on free tiers:
 * **Supabase** provides the Postgres database, plus the Edge Function and
   cron schedule behind the emails.
 * **CloudMailin** delivers the emails, from `372 Board <372board@forourschool.org>`.
+* **Stripe** collects the owners' payments. It has no monthly fee. See
+  Costs and limits for what each payment costs.
 
 ## What is in this repo
 
@@ -27,10 +33,13 @@ Everything runs on free tiers:
 | `functions/mute.js` | Pages Function. The "stop these reminders" page that every notice links to. |
 | `mute/logo.png` | Copy of `apple-touch-icon.png` under the public `/mute` path, used as the logo in emails. |
 | `functions/_access.js` | Checks the Cloudflare Access login for the proxy. |
+| `functions/_role.js` | Works out whether a signed in person is on the board, holds banking, or is an owner. |
 | `supabase/config.toml` | Supabase CLI project config. |
 | `supabase/migrations/*.sql` | Schema and data, applied with `supabase db push`. |
-| `supabase/functions/send-reminders/index.ts` | Edge Function that sends every email. |
-| `supabase/reminders-cron.sql` | One time script that schedules the hourly email run. Not a migration, because it contains the project ref and key. |
+| `supabase/functions/send-reminders/index.ts` | Edge Function that sends the board's emails. |
+| `supabase/functions/billing/index.ts` | Edge Function behind billing: invoices, Stripe, autopay and the billing emails. |
+| `supabase/reminders-cron.sql` | One time script that schedules the hourly email run and the hourly billing run. Not a migration, because it contains the project ref and key. |
+| `tests/*.test.mjs` | Tests for the billing function and the proxy. Run with `node --experimental-strip-types --test tests/*.test.mjs`. |
 | `supabase/lockdown.sql` | One time script that closes the database to the anon key once logins are on. Not a migration, so a push cannot run it early. |
 
 Until `config.js` is filled in the app runs in demo mode with obviously fake
@@ -64,6 +73,18 @@ sample data and nothing is saved.
   button next to it is pressed. Passwords only appear once logins are on
   (see Logins), because until then the database is open to anyone with the
   site address.
+* **Billing.** What every apartment owes. Repeating charges, such as the
+  monthly common charges, become invoices on their own. Each has an amount
+  per apartment, a first due date, how many days ahead the invoice goes
+  out, and an optional yearly increase. One time invoices are added by
+  hand. An owner links a bank account once for autopay, or pays an invoice
+  by bank or by card. Any board member can see all of it. Only the person
+  who holds the banking responsibility can change it. See Billing below.
+* **Account menu.** The picture at the right of the top bar, from Gravatar
+  or else the person's initials. A board member who owns an apartment
+  switches there between Board member and Apartment owner, and the second
+  is exactly what an owner who is not on the board sees. Sign out is under
+  it.
 * **Board.** Roles, members and residents. A responsibility is assigned to a
   role such as Treasurer, and a role is held by a member, so a change of
   board only means changing who holds each role. Residents are people in the
@@ -126,6 +147,20 @@ now** sends the monthly summary immediately.
 
 The summary's recipient is set by migration rather than on the site. To
 change it, run `update reminder_settings set digest_email = '...' where id = 1;`.
+
+The `billing` function sends its own emails, in the same look, once Billing
+is set to On. They have no mute link, since they are bills:
+
+* **Invoice.** From 9AM on the day an invoice is made, to everyone tied to
+  the apartment. It says whether autopay will take it and from which bank,
+  or links to the site to pay. Links in an owner's emails open their own
+  apartment, at `#mine`.
+* **Receipt** and **Payment failed.** When Stripe reports the result. A
+  failure also goes to the banking holder.
+* **Past due.** The day after the due date and every 7 days after.
+* **Autopay is off.** When the bank ends the authorization.
+* **New banking holder.** To every board member, whether Billing is on or
+  off, whenever the person who can change billing changes.
 
 ## Accessibility
 
@@ -238,6 +273,7 @@ project instead, which is Cloudflare's documented route.
    | `SUPABASE_SERVICE_ROLE_KEY` | the legacy service_role key |
    | `ACCESS_TEAM_DOMAIN` | the team domain from step 3, or just the team name |
    | `ACCESS_AUD` | the AUD tag from step 1 |
+   | `ADMIN_EMAILS` | optional. Your own email, so a mismatch described below cannot lock you out |
 
 5. Set `USE_PROXY: true` in `config.js` and push. Sign in, check that
    everything loads, and open an account. The password field should be
@@ -245,8 +281,23 @@ project instead, which is Cloudflare's documented route.
 6. Run `supabase/lockdown.sql` in the Supabase SQL Editor. The anon key now
    opens nothing. The end of that file shows how to undo it.
 
-**Sign out**, at the right of the top bar or the bottom of the menu, ends
-the Access session.
+**Sign out**, in the account menu at the right of the top bar or at the
+bottom of the slide out menu, ends the Access session.
+
+Access says who someone is. What they may do comes from their email on the
+Board tab:
+
+| Who | How the site knows | What they reach |
+| --- | --- | --- |
+| Board member | on the Board tab with On the board ticked | everything, but billing is read only |
+| Banking holder | the board member who holds the role of the responsibility chosen on the Billing tab | the same, and may change billing |
+| Owner | not on the board, and ticked on an apartment on the Billing tab | that apartment's billing and nothing else |
+| Anyone else | | nothing, even with an Access login |
+
+The email someone signs in with must match their email on the Board tab.
+`ADMIN_EMAILS` always count as on the board, so you can fix a mismatch from
+inside the site. They can change billing only while nobody holds the
+banking responsibility.
 
 If the site cannot load and the error starts "Sign in through Cloudflare
 Access", the rest of the message names the check that failed. A wrong
@@ -291,6 +342,119 @@ Changing the function means redeploying it. Before the proxy is on, the site
 calls the function directly from the browser, so a build without the CORS
 headers fails with "Failed to fetch" even though the function is live.
 
+### 6. Billing
+
+Do this in Stripe's test mode first, then go live.
+
+1. Before pushing the code, do two things, because the new proxy refuses
+   anyone whose sign in email is not on the Board tab. Add your own email
+   as `ADMIN_EMAILS` on the Pages project, and check that each board
+   member's email on the Board tab is the one they sign in with.
+2. Apply the migration with `supabase db push`, then push the code. The
+   migration adds the six apartments and the monthly common charges, first
+   due January 10, 2027, with a 2.2% increase on February 1 each year. If
+   the GitHub integration from step 1b applies migrations, the site refuses
+   everyone but `ADMIN_EMAILS` for the minute between the two.
+3. On the Billing tab, under Billing, choose the responsibility whose
+   holder manages billing, and save.
+4. On the Billing tab, open each apartment and check its number. Tick who
+   can sign in and pay for it. For an owner who is not on the Board tab
+   yet, enter their name and email under Add a person, which adds them as a
+   resident.
+5. In Cloudflare Access, add those owners' emails to the `372 12th`
+   application's policy.
+6. In Stripe, switch to test mode. Under Settings, Payments, Payment
+   methods, turn on ACH Direct Debit. Cards are already on.
+7. Under Developers, API keys, copy the secret key. Set it and deploy the
+   function:
+
+   ```sh
+   supabase secrets set STRIPE_SECRET_KEY=sk_test_xxx
+   supabase functions deploy billing --no-verify-jwt
+   ```
+
+8. Under Developers, Webhooks, add an endpoint at
+   `https://YOUR_PROJECT_REF.supabase.co/functions/v1/billing/webhook` for
+   these events, then copy its signing secret and set it:
+
+   ```
+   checkout.session.completed
+   checkout.session.async_payment_succeeded
+   checkout.session.async_payment_failed
+   payment_intent.processing
+   payment_intent.succeeded
+   payment_intent.payment_failed
+   payment_intent.canceled
+   setup_intent.succeeded
+   charge.dispute.created
+   charge.refunded
+   mandate.updated
+   ```
+
+   ```sh
+   supabase secrets set STRIPE_WEBHOOK_SECRET=whsec_xxx
+   ```
+
+9. Run `supabase/reminders-cron.sql` in the SQL Editor again. It now
+   schedules the hourly billing run as well.
+10. Try it. Add a one time invoice for your own apartment, press Set up
+    autopay and pick Stripe's test bank, then pay another invoice with the
+    test card 4242 4242 4242 4242. Press Preview under Billing to see the
+    invoice email. To run the hourly job by hand:
+
+    ```sh
+    curl -X POST https://YOUR_PROJECT_REF.supabase.co/functions/v1/billing/run
+    ```
+
+To go live:
+
+1. Clear what the test left behind, in the SQL Editor. Test customers and
+   banks do not exist in live mode.
+
+   ```sql
+   delete from billing_payments;
+   delete from billing_invoices;
+   delete from billing_events;
+   update billing_units set stripe_customer_id = null, pm_id = null,
+     pm_label = null, pm_mandate = null, autopay = false;
+   ```
+
+2. In Stripe, leave test mode. Turn on ACH Direct Debit there too, add the
+   same webhook endpoint, and set the live secret key and the live signing
+   secret with the two `supabase secrets set` commands above.
+3. Ask each owner to sign in and press Set up autopay.
+4. Stop the recurring payments in Bill.com before the first due date here.
+5. On the Billing tab, set Billing to On.
+
+How billing behaves:
+
+* **Invoices.** A repeating charge makes its invoices the set number of
+  days before each due date and emails them from 9AM Eastern. A cycle whose
+  due date has already passed is never made, so switching billing on late
+  cannot charge for a month collected elsewhere. Bill that one by hand.
+* **Autopay.** On the due date, from 9AM, each apartment on autopay is
+  debited once for everything due. A bank payment shows as processing for
+  about four business days. If it fails the invoice is open again, the
+  owners and the banking holder are emailed, and autopay does not try it
+  again. The owner pays it by hand, or the banking holder presses Debit the
+  bank now.
+* **Cards.** The card fee is added so the building receives the invoice
+  amount: the total is the amount plus 30 cents, divided by 0.971. The
+  owner sees both figures before paying. Card networks do not allow a fee
+  on debit cards, and Stripe charges more for international cards.
+* **Yearly increase.** On its date every amount on the charge goes up by
+  the percent, rounded to the cent, and the date moves on a year. An
+  invoice made before the date but due on or after it already carries the
+  increase.
+* **Past due.** An unpaid invoice is past due the day after its due date.
+  The owners are reminded that day and every 7 days after.
+* **Paid another way.** Open the invoice, say how it was paid and press
+  Record payment.
+* **Who manages it.** Whenever the banking responsibility has a new
+  holder, every board member is emailed.
+* **Refunds and disputes.** Refund in Stripe. The invoice opens again here.
+  A bank dispute does the same and cannot be contested.
+
 ## Changing the schema later
 
 Never edit a migration that has already been applied. Add a new one:
@@ -306,17 +470,25 @@ table the app reads, update the matching field names in `app.js`.
 ## Security
 
 With Access, the proxy and the lockdown in place, only people on the Access
-list can read or change anything, and only the Pages Functions and the email
-function hold the service key. The mute page is the one public page, and it
-can only switch off the one reminder its link names.
+list who are also on the Board tab or tied to an apartment can reach
+anything, and only the Pages Functions and the two Edge Functions hold the
+service key. The mute page is the one public page, and it can only switch
+off the one reminder its link names. The billing function's webhook is open
+to the internet because Stripe calls it, and acts only on requests signed
+with the webhook secret.
 
 Before that is done, the database is open to anyone who has the site
 address, because the anon key is in `config.js`. That is why passwords live
 in `account_secrets`, a table the anon key has never been able to read, and
 why the password field only appears with the proxy on.
 
-Keep anything genuinely sensitive, such as owner payment details, personnel
-matters or legal strategy, out of the tracker either way.
+Bank and card numbers never reach the tracker. Owners enter them on
+Stripe's own pages, and the site keeps only Stripe's ids and a label such
+as "Chase ending 6789". The billing tables have never been readable with the
+anon key.
+
+Keep anything else genuinely sensitive, such as personnel matters or legal
+strategy, out of the tracker either way.
 
 ## Costs and limits
 
@@ -327,3 +499,9 @@ pictures, and 500,000 Edge Function calls a month, of which the hourly run
 uses about 720. CloudMailin's free plan covers 10,000 emails a month. All
 are far beyond what this building needs. Supabase pauses free projects after
 about a week with no activity, and the hourly cron keeps it awake.
+
+Stripe has no monthly fee. As checked on 2026-12-01, a bank payment costs
+0.8% up to a $5.00 cap, which the building pays. That is about $21 a month
+for the six apartments at the December 2026 common charges. Linking a bank
+instantly costs $1.50 once, a failed bank payment $4.00 and a dispute
+$15.00. A card payment costs 2.9% plus 30 cents, which the payer covers.

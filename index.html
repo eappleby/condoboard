@@ -32,12 +32,16 @@
         <button class="tab" data-tab="tasks">Responsibilities</button>
         <button class="tab" data-tab="vendors">Vendors</button>
         <button class="tab" data-tab="accounts">Accounts</button>
+        <button class="tab" data-tab="billing">Billing</button>
         <button class="tab" data-tab="board">Board</button>
         <button class="tab" data-tab="fixtures">Fixtures</button>
         <button class="tab" data-tab="schedules">Schedules</button>
         <button class="tab" data-tab="notifications">Notifications</button>
       </nav>
-      <a class="signout" href="/cdn-cgi/access/logout" hidden>Sign out</a>
+      <div class="user-menu" id="user-menu-wrap" hidden>
+        <button type="button" class="user-btn" id="user-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu" aria-label="Account menu"></button>
+        <div class="user-pop" id="user-menu" role="menu" aria-labelledby="user-btn" hidden></div>
+      </div>
     </div>
   </header>
 
@@ -52,6 +56,7 @@
       <button class="tab" data-tab="tasks">Responsibilities</button>
       <button class="tab" data-tab="vendors">Vendors</button>
       <button class="tab" data-tab="accounts">Accounts</button>
+      <button class="tab" data-tab="billing">Billing</button>
       <button class="tab" data-tab="board">Board</button>
       <button class="tab" data-tab="fixtures">Fixtures</button>
       <button class="tab" data-tab="schedules">Schedules</button>
@@ -164,6 +169,95 @@
       </div>
       <div class="card-grid" id="account-grid"></div>
       <p class="empty-note" id="account-empty" hidden>No accounts yet.</p>
+    </section>
+
+    <!-- ============ BILLING ============ -->
+    <section id="view-billing" class="view" aria-label="Billing" hidden>
+      <p class="empty-note" id="billing-note" hidden></p>
+      <div id="billing-mine" hidden></div>
+      <div id="billing-board" hidden>
+        <div class="stats stats-4" id="billing-stats"></div>
+
+        <h2 class="group-heading tone-blue">Apartments</h2>
+        <div class="table-wrap">
+          <table class="table" id="unit-table">
+            <thead>
+              <tr>
+                <th scope="col">Apartment</th>
+                <th scope="col" class="t-num">Each month</th>
+                <th scope="col" class="t-num">Balance</th>
+                <th scope="col">Autopay</th>
+              </tr>
+            </thead>
+            <tbody id="unit-tbody"></tbody>
+          </table>
+        </div>
+
+        <div class="toolbar bill-toolbar">
+          <h2 class="group-heading tone-amber">Invoices</h2>
+          <label class="field">
+            <span class="visually-hidden">Filter invoices by status</span>
+            <select id="invoice-filter" class="input">
+              <option value="unpaid" selected>Unpaid</option>
+              <option value="paid">Paid</option>
+              <option value="void">Void</option>
+              <option value="all">All invoices</option>
+            </select>
+          </label>
+          <button type="button" class="btn btn-primary toolbar-end manager-only" id="btn-new-invoice">Add invoice</button>
+        </div>
+        <div class="table-wrap">
+          <table class="table" id="invoice-table">
+            <thead>
+              <tr>
+                <th scope="col">Invoice</th>
+                <th scope="col">Apartment</th>
+                <th scope="col">Due</th>
+                <th scope="col" class="t-num">Amount</th>
+                <th scope="col">Status</th>
+              </tr>
+            </thead>
+            <tbody id="invoice-tbody"></tbody>
+          </table>
+        </div>
+        <p class="empty-note" id="invoice-empty" hidden>No invoices match that filter.</p>
+
+        <div class="toolbar bill-toolbar">
+          <h2 class="group-heading tone-green">Repeating charges</h2>
+          <button type="button" class="btn toolbar-end manager-only" id="btn-new-plan">Add repeating charge</button>
+        </div>
+        <div class="card-grid" id="plan-grid"></div>
+
+        <form id="billing-form" class="settings-form">
+          <fieldset class="settings-block tone-slate">
+            <legend>Billing</legend>
+            <div class="radio-set" role="radiogroup" aria-label="Billing">
+              <label class="radio-row">
+                <input type="radio" name="bf-enabled" id="bf-on" value="on">
+                <span>On</span>
+              </label>
+              <label class="radio-row">
+                <input type="radio" name="bf-enabled" id="bf-off" value="off" checked>
+                <span>Off</span>
+              </label>
+            </div>
+            <p class="hint">While this is off, no invoice is made, emailed or charged.</p>
+            <label class="checkbox-row check-field">
+              <input type="checkbox" id="bf-cards">
+              <span>Owners may pay by card, with the card fee added</span>
+            </label>
+            <label class="field">
+              <span>Managed by whoever holds</span>
+              <select class="input" id="bf-manager"><option value="">Nobody</option></select>
+            </label>
+            <p class="hint" id="bf-manager-line"></p>
+            <div class="settings-actions">
+              <button type="button" class="btn" id="bf-preview">Preview<span class="visually-hidden"> the invoice email</span></button>
+              <button type="submit" class="btn btn-primary manager-only">Save</button>
+            </div>
+          </fieldset>
+        </form>
+      </div>
     </section>
 
     <!-- ============ BOARD ============ -->
@@ -702,6 +796,165 @@
           <span class="spacer"></span>
           <button type="button" class="btn" data-close="role-modal">Cancel</button>
           <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============ APARTMENT MODAL ============ -->
+  <div class="modal-backdrop" id="unit-modal" role="dialog" aria-modal="true" aria-labelledby="unit-modal-title" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h2 id="unit-modal-title">Apartment</h2>
+        <button class="btn-close" data-close="unit-modal" aria-label="Close">Close</button>
+      </div>
+      <form id="unit-form" class="modal-body">
+        <input type="hidden" id="uf-id">
+        <div class="field-row">
+          <label class="field">
+            <span>Owners <span class="req">(required)</span></span>
+            <input class="input" id="uf-name" required>
+          </label>
+          <label class="field field-narrow">
+            <span>Apartment</span>
+            <input class="input" id="uf-apartment">
+          </label>
+        </div>
+        <fieldset class="links-fieldset">
+          <legend>Can sign in and pay</legend>
+          <div id="uf-people" class="check-list"></div>
+          <div class="field-row manager-only">
+            <label class="field">
+              <span>Add a person</span>
+              <input class="input" id="uf-new-name" placeholder="Name" autocomplete="off">
+            </label>
+            <label class="field">
+              <span>Email</span>
+              <input class="input" id="uf-new-email" type="email" autocomplete="off">
+            </label>
+          </div>
+          <p class="hint">Each person also has to be on the Cloudflare Access policy before they can sign in.</p>
+        </fieldset>
+        <p class="hint" id="uf-bank"></p>
+        <div class="modal-actions">
+          <span class="spacer"></span>
+          <button type="button" class="btn" data-close="unit-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary manager-only">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============ INVOICE MODAL ============ -->
+  <div class="modal-backdrop" id="invoice-modal" role="dialog" aria-modal="true" aria-labelledby="invoice-modal-title" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="invoice-modal-title">Add invoice</h2>
+        <button class="btn-close" data-close="invoice-modal" aria-label="Close">Close</button>
+      </div>
+      <form id="invoice-form" class="modal-body">
+        <input type="hidden" id="if-id">
+        <p class="bill-line" id="if-summary" hidden></p>
+        <div class="field-row">
+          <label class="field">
+            <span>For <span class="req">(required)</span></span>
+            <input class="input" id="if-description" required placeholder="Roof assessment">
+          </label>
+          <label class="field field-narrow">
+            <span>Due <span class="req">(required)</span></span>
+            <input class="input" id="if-due" type="date" required>
+          </label>
+        </div>
+        <label class="field field-narrow" id="if-amount-field">
+          <span>Amount <span class="req">(required)</span></span>
+          <input class="input" id="if-amount" inputmode="decimal" placeholder="0.00">
+        </label>
+        <fieldset class="links-fieldset" id="if-units-field">
+          <legend>Amount for each apartment</legend>
+          <div id="if-units" class="amount-list"></div>
+          <p class="hint">Leave an apartment empty to leave it out.</p>
+        </fieldset>
+        <div id="if-payments"></div>
+        <div class="field-row manager-only" id="if-record" hidden>
+          <label class="field">
+            <span>Paid outside the site, by</span>
+            <input class="input" id="if-note" placeholder="Check 1042">
+          </label>
+          <button type="button" class="btn field-btn" id="if-mark-paid">Record payment</button>
+        </div>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-danger manager-only" id="if-void" hidden>Void</button>
+          <button type="button" class="btn manager-only" id="if-send" hidden>Email it</button>
+          <button type="button" class="btn manager-only" id="if-charge" hidden>Debit the bank now</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn" data-close="invoice-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary manager-only" id="if-save">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ============ REPEATING CHARGE MODAL ============ -->
+  <div class="modal-backdrop" id="plan-modal" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title" hidden>
+    <div class="modal">
+      <div class="modal-head">
+        <h2 id="plan-modal-title">Add repeating charge</h2>
+        <button class="btn-close" data-close="plan-modal" aria-label="Close">Close</button>
+      </div>
+      <form id="plan-form" class="modal-body">
+        <input type="hidden" id="pf-id">
+        <div class="field-row">
+          <label class="field">
+            <span>Name <span class="req">(required)</span></span>
+            <input class="input" id="pf-name" required placeholder="Common charges">
+          </label>
+          <label class="field field-narrow">
+            <span>Repeats</span>
+            <select class="input" id="pf-frequency">
+              <option value="monthly">Monthly</option>
+              <option value="quarterly">Quarterly</option>
+              <option value="annual">Yearly</option>
+            </select>
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span>First due date <span class="req">(required)</span></span>
+            <input class="input" id="pf-first" type="date" required>
+          </label>
+          <label class="field">
+            <span>Invoice sent, days before due</span>
+            <input class="input" id="pf-lead" type="number" min="0" max="60" required>
+          </label>
+          <label class="field">
+            <span>Ends after</span>
+            <input class="input" id="pf-ends" type="date">
+          </label>
+        </div>
+        <div class="field-row">
+          <label class="field">
+            <span>Yearly increase, percent</span>
+            <input class="input" id="pf-percent" inputmode="decimal" placeholder="None">
+          </label>
+          <label class="field">
+            <span>Next increase on</span>
+            <input class="input" id="pf-increase" type="date">
+          </label>
+        </div>
+        <fieldset class="links-fieldset">
+          <legend>Amount for each apartment</legend>
+          <div id="pf-units" class="amount-list"></div>
+          <p class="hint">Leave an apartment empty to leave it out.</p>
+        </fieldset>
+        <label class="checkbox-row check-field">
+          <input type="checkbox" id="pf-active">
+          <span>Active</span>
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-danger manager-only" id="pf-delete" hidden>Delete</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn" data-close="plan-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary manager-only">Save</button>
         </div>
       </form>
     </div>

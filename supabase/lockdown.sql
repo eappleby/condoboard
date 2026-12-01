@@ -37,7 +37,8 @@ end $$;
 -- declare t text;
 -- begin
 --   for t in select tablename from pg_tables where schemaname = 'public'
---            and tablename not in ('account_secrets', 'notifications_sent') loop
+--            and tablename not in ('account_secrets', 'notifications_sent')
+--            and tablename not like 'billing\_%' loop
 --     execute format('drop policy if exists "open access" on %I', t);
 --     execute format('create policy "open access" on %I for all to anon, authenticated using (true) with check (true)', t);
 --   end loop;

@@ -2,11 +2,13 @@
 
 ## What this is
 
-The 372 12th condo board's responsibility tracker. Static site with no build
-step and no framework, two Cloudflare Pages Functions, Supabase for the
-database and the email function, and CloudMailin to deliver mail. Hosted on
-Cloudflare Pages behind Cloudflare Access. Everything sits on free tiers. The
-full setup guide is in README.md.
+The 372 12th condo board's responsibility tracker, which also bills the
+owners their common charges. Static site with no build step and no
+framework, two Cloudflare Pages Functions, Supabase for the database and two
+Edge Functions (the emails and billing), CloudMailin to deliver mail, and
+Stripe to collect payments. Hosted on Cloudflare Pages behind Cloudflare
+Access. Everything sits on free tiers except Stripe's fee on each payment.
+The full setup guide is in README.md.
 
 ## House style, set by Evan
 
@@ -53,6 +55,10 @@ and replies in chat:
   mutate `S`.** A demo store that also pushed rows caused double inserts
   once.
 * `store` is created lazily through `getStore()` on first use.
+* `ME` is who is signed in, from the billing function's `/me`, fetched
+  before anything else in `start()`. An owner who is not on the board gets
+  `owner-mode`: the Billing view alone, no tabs, and no `store.load()`, which
+  the proxy would refuse anyway. See Billing.
 
 ## Logins, the proxy and the lockdown
 
@@ -64,23 +70,44 @@ So:
   `accessUser()` in `functions/_access.js`, which verifies the RS256
   signature against the team's certs, the audience, the issuer and the
   expiry. It then forwards to Supabase with the service key, dropping the
-  browser's own `apikey`, `Authorization`, cookies and `cf-` headers. Only
-  `/rest/v1/`, `/storage/v1/` and `/functions/v1/send-reminders` pass, and
-  any `..` or encoded slash is refused. It refuses everything when its
-  environment variables are missing. Never let it fall open.
+  browser's own `apikey`, `Authorization`, cookies, `cf-` and `x-372-`
+  headers. Only `/rest/v1/`, `/storage/v1/`,
+  `/functions/v1/send-reminders` and the billing function's routes for a
+  signed in person pass, and any `..` or percent encoding in the path is
+  refused, since an encoded table name would slip past the checks below. It
+  refuses everything when its environment variables are missing. Never let
+  it fall open.
+* Access says who someone is. `whoami()` in `functions/_role.js` says what
+  they are, by asking `billing_whoami()` in the database with the verified
+  email and keeping the answer for 30 seconds. A board member (on the Board
+  tab with On the board ticked) reaches everything, but a write to any
+  `/rest/v1/billing_` table needs the banking holder. An owner (not on the
+  board, tied to an apartment) reaches only the billing function. Anyone
+  else is refused, valid Access login or not. `/rest/v1/rpc/billing_` is
+  refused for everyone. `ADMIN_EMAILS` on the Pages project always count as
+  on the board, even when the lookup fails, so a mismatched email or a
+  missing migration cannot lock Evan out. They manage billing only while
+  nobody holds banking.
+* The proxy tells the billing function who is asking in `x-372-email`, and
+  `x-372-admin` for an admin email. The function trusts those only with the
+  service key, which only the proxy has.
 * `supabase/lockdown.sql` drops every "open access" policy in public and the
   anon storage policies. It is deliberately not a migration: a push applies
   migrations to production at once, and the site breaks if this runs before
   the proxy is in use. README.md, "Logins", has the order.
 * New tables still get an "open access" policy in their migration, like the
   rest, so the site keeps working before the lockdown. The lockdown removes
-  them. The two exceptions below never get one.
+  them. `account_secrets`, `notifications_sent` and every `billing_` table
+  never get one, and the undo at the end of `lockdown.sql` leaves them out.
 * There is no site password. Evan removed the client side gate on
   2026-11-17 once Access was the login. Do not bring it back.
 * Sign out is a link to `/cdn-cgi/access/logout`, which ends the Access
-  session for the site. It sits at the right of the top bar and at the
-  bottom of the sidebar, and only shows when `USE_PROXY` is on, since that
-  is when Access is in front of the site. Evan asked for it.
+  session for the site. It sits in the account menu at the right of the
+  top bar and at the bottom of the sidebar, and only shows when `USE_PROXY`
+  is on, since that is when Access is in front of the site. Evan asked for
+  it, and on 2026-12-01 for it to move from a button into the account menu.
+  `boot()` draws the menu before anything loads, so Sign out is there when
+  a login is refused, which is when it is needed to switch logins.
 * When the proxy refuses a request it says which check failed, through
   `checkAccess()`: no token, expired, wrong audience against `ACCESS_AUD`,
   wrong issuer against `ACCESS_TEAM_DOMAIN`, no matching key, or a bad
@@ -93,7 +120,8 @@ So:
 Tables: `board_members`, `board_roles`, `vendors`, `vendor_contacts`,
 `responsibilities`, `links`, `accounts`, `account_secrets`,
 `reminder_settings`, `notifications_sent`, `schedules`, `schedule_slots`,
-`schedule_slot_ranges`, `schedule_slot_people`, `fixtures`. A link belongs
+`schedule_slot_ranges`, `schedule_slot_people`, `fixtures`, and the seven
+`billing_` tables described under Billing. A link belongs
 to exactly one of a responsibility, a vendor, an account, or a fixture, and
 carries a `sort_order` so the board can arrange documents by hand. Adding a
 new owner type means a column on `links`, a branch in `linksFor()`, and the
@@ -148,6 +176,137 @@ data.
 `notifications_sent` is read and written only by the email function, so it
 also has no policy.
 
+## Billing
+
+Set by Evan on 2026-12-01, to replace Bill.com: fully automated, cheaper
+than Bill.com, Stripe for the money. His rules, which are not up for
+reinterpretation:
+
+* Every board member can see the building's billing. Only the person
+  responsible for banking can change it.
+* When that person changes, every board member gets an email.
+* A card payer pays the card fee, grossed up so the building receives the
+  whole invoice amount. Bank payments carry no fee to the owner.
+* The common charges go up 2.2% on February 1 each year.
+* No recording or matching payments by hand as the normal path. He turned
+  down Zelle for that reason. Record payment exists for the odd check.
+
+**Tables.** `billing_units` is one row per apartment, with Stripe's
+customer id and the linked bank as `pm_id`, `pm_label` and `pm_mandate`.
+People are tied to an apartment by `board_members.billing_unit_id`, set from
+the apartment's dialog. `billing_plans` is a repeating charge and
+`billing_plan_amounts` its amount per apartment. `billing_invoices`,
+`billing_payments`, `billing_events` (Stripe events already handled) and
+`billing_settings` (one row) are the rest. Money is whole cents everywhere.
+All seven have row level security on, no policy and no grants for anon or
+authenticated, so they only work through the proxy, like passwords:
+`billingAvailable` is demo mode or `USE_PROXY`. Never add a policy for anon.
+
+**The banking holder.** `billing_settings.manager_task_id` points at a
+responsibility. Whoever holds that responsibility's role is the holder, so
+it follows the board the same way everything else does.
+`billing_manager_id()` resolves it, and the migration picked the one active
+responsibility with "bank" in its title if there was exactly one.
+`manager_member_id` is the holder the board was last told about.
+`billing_claim_manager()` updates it and answers `changed` to exactly one
+caller, who sends the email. The hourly run checks, and the proxy also
+pokes `/run?only=manager` as soon as it sees a difference, so the email
+does not wait for the hour. The site's `managerMember()` and the
+`manager-only` class only decide what to show. The proxy is what enforces
+it.
+
+**The function.** `supabase/functions/billing/index.ts` has no imports.
+`createBilling({ db, stripe, mail, appUrl, now })` holds all the logic
+behind three small interfaces, so `tests/` runs it under Node with stand
+ins. `restDb()` talks to PostgREST and `makeStripe()` to Stripe's REST API
+with form fields. It is deployed with `--no-verify-jwt` because Stripe
+cannot send a JWT, so it checks things itself: the webhook by Stripe's
+signature, `/run` not at all since every step is safe to repeat, and
+everything else by the service key through `isService()`. Do not use
+`jwtRole()` there as `send-reminders` does. With the gateway check off, a
+forged token would pass it.
+
+**The hourly run**, `/run`, on the New York calendar. At any hour:
+announce a new banking holder, then, only when `enabled`, apply yearly
+increases through `billing_apply_increases()` and make invoices. From
+`SEND_HOUR` (9): email invoices with no `emailed_at`, debit autopay, remind
+about past due. `dueDates()` only returns cycles between the lead time and
+the due date, so a cycle whose due date has passed is never made. That is
+deliberate: switching billing on late must not charge for a month already
+collected elsewhere. The unique key on plan, apartment and period stops a
+second invoice, and keeps a voided cycle voided.
+
+**The yearly increase.** `amountDue()` gives an invoice due on or after
+`next_increase_on` the increased amount even when it is made before that
+date. On the date, the database raises the stored amounts and moves the
+date on a year. `increased()` in the function and `round()` in the SQL must
+agree to the cent, which is why the function works in whole numbers.
+
+**Paying.** Stripe Checkout collects every bank and card detail, so none
+reaches the site. `/setup` is Checkout in setup mode and turns autopay on.
+`/pay` by card is Checkout with a second line, Card fee. `/pay` by bank is
+Checkout when no bank is linked, and a direct PaymentIntent when one is.
+`cardTotal()` is the gross up: amount plus the fixed fee, divided by one
+minus the percent, rounded up. It exists in both `app.js` and the function,
+and the function's is the one that counts. Rounding up can leave the
+building one cent over, never under.
+
+**Recording what Stripe says.** `syncPaymentIntent()` is the only place a
+Stripe payment becomes rows, and it is safe to repeat. It reads the
+invoice ids from the PaymentIntent's metadata. A payment row only moves
+forward (`FROM`), and the caller whose update changes the row is the one
+that sends the receipt or failure email, so the webhook and `/confirm`
+racing each other send one. A failure is never inserted, only applied to a
+payment that was under way, so a card declined on Stripe's page sends
+nothing. `recompute()` sets the invoice from its payments: paid, else
+processing, else open. `claim()` takes an invoice from open to processing
+in one conditional update before any debit, which is what stops a double
+charge. `/confirm` runs when the person lands back on the site with
+`?paid=` or `?linked=`, so the page is right without the webhook, but the
+webhook is what settles a bank payment days later.
+
+**Autopay tries once.** `autopay_tried_on` is set when the invoice is
+claimed. After a failure the owner pays by hand or the holder uses Debit
+the bank now. A failed bank payment costs the building $4, so do not add
+retries without asking. One debit covers everything an apartment has due,
+since Stripe's bank fee is capped per payment.
+
+**The site.** `renderBilling()` draws one of two views, never both. The
+board's view is the counters, the Apartments and Invoices tables, the
+repeating charge cards and the Billing settings block. The owner's view is
+`renderMine()`, the signed in person's own apartment from `ME`. An owner
+who is not on the board only ever gets the second. A board member tied to
+an apartment gets Board member and Apartment owner in the account menu,
+where Evan asked for the switch to live: `setOwnerView()` flips `viewAs`,
+and `ownerView()` puts `owner-mode` on the body, which hides the tabs, so
+the menu is the way back, to the tab they left. The address reads `#mine`
+there. `route()` opens it, and leaves
+it for any other address. Stripe sends people back to `#mine`, and the
+emails to owners link to it, while the emails to the board link to
+`#billing`, through `to` in `noteHtml()`. The apartment's dialog ties
+people to it, and its Add a person fields add a resident with that email,
+or tie the person who already has it. Forms are locked with `lockForm()` for anyone but the
+holder. `invoiceState()` works out past due from the due date. It is never
+stored. After anything that changes at Stripe, `refreshBilling()` reloads
+the billing tables and `ME`. In demo mode `demoBilling()` stands in for the
+function, and `?as=owner` or `?as=board` previews the other two roles.
+Adding someone's login is two things the site cannot do together: the
+person on an apartment here, and their email on the Access policy in
+Cloudflare. The dialog says so.
+
+**Emails.** The billing function builds its own through `noteHtml()`,
+which copies the look of `send-reminders`. Keep the two in step. They
+carry no mute link.
+
+**Going live** means clearing the test customers and bank ids first, since
+they do not exist in live mode. README.md, "Billing", has the SQL.
+
+Fees, checked 2026-12-01: bank 0.8% capped at $5, instant bank link $1.50,
+failed bank payment $4, dispute $15, card 2.9% plus 30 cents. Stripe
+Invoicing and Stripe Billing would add 0.4% and 0.7%, which is why invoices
+and schedules live here and Stripe only moves the money. Do not switch to
+either without flagging the cost.
+
 ## Migrations
 
 Schema lives in `supabase/migrations/`, applied with `supabase db push` or by
@@ -160,7 +319,8 @@ the dashboard GitHub integration with "Deploy to production" enabled.
   duplicate rows and never resurrect rows deleted in the app.
 * `supabase/reminders-cron.sql` and `supabase/lockdown.sql` are
   intentionally not migrations. The cron file embeds the project ref and
-  anon key, and the lockdown must wait for the proxy.
+  anon key, and the lockdown must wait for the proxy. The cron file
+  schedules two hourly jobs, the emails and the billing run.
 * The first two migrations still contain em dashes in comments and in starter
   rows that a later migration deletes. They are applied, so they are left
   alone rather than edited.
@@ -267,19 +427,23 @@ script run with `node --experimental-strip-types`.
 ## Mobile navigation
 
 Below 1280px the top bar tabs are hidden and a hamburger opens a left
-sidebar. The top bar holds only the logo, the name, the tabs and Sign out.
+sidebar. The top bar holds only the logo, the name, the tabs and the
+account menu, which stays in the top bar at every width.
 Add responsibility lives on the Responsibilities toolbar, by Evan's choice.
 The breakpoint is set by what the top bar holds, not by a device size. The
-logo, eight tabs and Sign out need about 1150px with the test fonts, and the
-breakpoint keeps a margin above that for wider system fonts, so adding a tab
-means testing widths again and probably raising it. `.tabs` is `nowrap` so a too
+logo, nine tabs and the account menu need about 1090px with the test
+fonts, and the breakpoint keeps a margin above that for wider system fonts,
+so adding a tab means testing widths again and probably raising it. When
+Billing became the ninth tab, each tab's side padding went from 12px to 8px
+and the gap from 4px to 2px.
+`MENU_BELOW` in `app.js` matches the breakpoint in `style.css`. `.tabs` is `nowrap` so a too
 small breakpoint shows as horizontal overflow rather than a second row. The
 tabs exist twice in the markup, once in the top bar and once in the sidebar,
 and `showView()` keeps both copies in sync by `data-tab`. `showView()` also
 writes the tab to the address as `#name`, and `route()` reads it on load and
 on `hashchange`: `#tasks` opens a tab, and `#task/<id>` (also vendor,
 account, member, role, fixture, schedule) opens the tab with that record's
-dialog on top. `ROUTES` maps each kind. The emails' links depend on this, so
+dialog on top, including `#invoice/<id>`. `ROUTES` maps each kind. The emails' links depend on this, so
 keep the names stable. The logo and name in both places are a `.brand-home`
 link back to the dashboard. Escape closes a dialog first and only falls
 through to the sidebar when no dialog is open. The sidebar is unhidden
@@ -369,6 +533,21 @@ capture phase `error` listener removes the image and remembers the hash in
 `noGravatar`, so the letter shows and the request is not repeated. This
 sends a hash of each person's email to gravatar.com. A vacant role shows
 the first letter of the role, and an unassigned item shows NA.
+
+## Account menu
+
+`#user-btn` at the right of the top bar is the signed in person: their
+Gravatar over two initials, or a plain figure when the billing function
+could not say who they are. `renderUserMenu()` builds it and the menu from
+`whoAmI()`, which reads `ME` and falls back to the member row.
+`hashEmails()` hashes `ME.email` too, because an owner who is not on the
+board is not in `S.members`. The menu holds the name and email, the two
+views as `menuitemradio` when `canSwitch()`, and Sign out when `USE_PROXY`
+is on. With neither it is hidden, which is demo mode as an owner. Arrow
+keys move through it, Escape closes it and returns focus, and Tab or a
+click elsewhere closes it. It must not close on `focusout`: Safari does not
+focus a clicked button, so the menu would close before the click landed.
+The choice in use carries a check mark, not colour alone.
 
 ## Logo
 
@@ -479,12 +658,31 @@ The apartment is stored as a bare number, since "Apt" is implied, and
 * Items with no due date are a real and expected state, since several seeded
   rows are waiting on Evan to confirm a date. They get their own dashboard
   bucket, separate from ongoing items.
+* `.table-wrap` is `position: relative` so the visually hidden words inside
+  table cells stay inside it. Without that they widened the page on a phone
+  once a table scrolled sideways.
+* A mistake in a billing form is thrown with `invalid()` and shown as it is.
+  `fail()` is for things going wrong, and prefixes its message.
 
 ## Testing
 
 Serve locally with `python3 -m http.server` and drive demo mode with
 Playwright. In demo mode a reload
 resets the data, so move between tabs by clicking them.
+
+`node --experimental-strip-types --test tests/*.test.mjs` runs the tests
+that live in the repo, with no dependencies. `tests/billing.test.mjs`
+drives the billing function through `tests/fakes.mjs`, an in memory
+database, Stripe and mailer seeded with the six apartments: the run at each
+hour, autopay once, the webhook, failures, the increase around February 1,
+the card fee, roles and the handler's checks. `tests/proxy.test.mjs` signs
+real Access tokens and checks what each role can reach. Run them after any
+change to the function, the proxy or `_role.js`, and add a case for any new
+rule about money.
+
+None of that touches Stripe. The Stripe calls themselves have only been
+checked against Stripe's documentation, so after changing one, run the
+steps under README.md, "Billing", in Stripe's test mode.
 
 Worth repeating after changes: add, edit and delete for every
 record type including roles and residents, Mark done on a recurring item
@@ -494,7 +692,13 @@ a role and checking the member's list follows, moving a member to resident
 vacating their roles, the reminder box on a responsibility, the password
 field and its eye button, links add and remove, the Filter button and its
 filters, sorting by each heading in both directions, Escape closing a
-dialog, the Notifications tab, document reorder and rename round trips,
+dialog, the Notifications tab, the Billing tab as the banking holder, as
+`?as=board` and as `?as=owner` (add, edit, void and record a payment on an
+invoice, a repeating charge and its amounts, who can sign in for an
+apartment and adding a person there, the settings confirmations, the
+account menu by mouse and by keyboard, its switch to the owner's view and
+back, `#mine`, pay by bank and by card, autopay on and off), document
+reorder and rename round trips,
 schedule editing including ranges, people, the Emails box, the day chips,
 the validation messages, drag reorder and the x, and the mobile viewport.
 
@@ -502,7 +706,11 @@ The container blocks jsDelivr, so `window.supabase` is undefined here. To
 test proxy mode, install `@supabase/supabase-js@2` with npm, serve its
 `dist/umd/supabase.js` for the jsDelivr URL with `page.route`, stub
 `config.js` with `USE_PROXY: true`, and stub `**/api/sb/**`. Every request
-should go to `/api/sb/`, none to supabase.co.
+should go to `/api/sb/`, none to supabase.co. The first request is
+`/functions/v1/billing/me`. Answer it with role `owner` to check that
+nothing under `/rest/` is asked for, and with a `url` from `setup` or `pay`
+that leads back to `/?linked=cs_x#mine` to check the return from Stripe:
+`confirm` is called and the session id leaves the address.
 
 The Pages Functions run under Node 22 with a `package.json` of
 `{"type":"module"}` next to a copy, a stubbed global `fetch`, and RSA keys
@@ -519,7 +727,9 @@ Migrations can be verified without Docker. Run `initdb` on a scratch cluster,
 `create role anon; create role authenticated; create role service_role;`,
 then psql the migration files in order and re-run them to confirm they are
 idempotent, then run `lockdown.sql` twice and check no public policy is
-left. Last verified this way on Postgres 16 on 2026-11-17.
+left. Last verified this way on Postgres 16 on 2026-12-01, along with
+`billing_whoami()`, `billing_claim_manager()` and `billing_apply_increases()`
+and that anon can neither read a billing table nor call them.
 
 ## Keep documentation current
 

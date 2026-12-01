@@ -1,0 +1,454 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import crypto from "node:crypto";
+import * as B from "../supabase/functions/billing/index.ts";
+import { fakeDb, fakeStripe, fakeMail, seed, ny } from "./fakes.mjs";
+
+function world(at) {
+  const s = seed();
+  const db = fakeDb(s.tables, s.rpcs);
+  const stripe = fakeStripe();
+  const mail = fakeMail();
+  const clock = { at };
+  const deps = { db, stripe, mail, appUrl: "https://site.test", now: () => clock.at };
+  return { ...s, db, stripe, mail, clock, deps, b: B.createBilling(deps) };
+}
+const stripeFee = (total) => Math.round(total * 0.029) + 30;
+
+test("card total leaves the building whole", () => {
+  assert.equal(B.cardTotal(41570, 2.9, 30), 42843);
+  for (let cents = 1; cents <= 300000; cents += 37) {
+    const total = B.cardTotal(cents, "2.900", 30);
+    assert.ok(total - stripeFee(total) >= cents, "short at " + cents);
+    assert.ok(total - stripeFee(total) <= cents + 1, "more than a cent over at " + cents);
+  }
+});
+
+test("yearly increase matches the database rounding", () => {
+  assert.deepEqual([41570, 49195, 34364, 48569, 38959].map((c) => B.increased(c, "2.200")), [42485, 50277, 35120, 49638, 39816]);
+  const plan = { first_due: "2027-01-10", frequency: "monthly", issue_days_before: 10, increase_percent: "2.200", next_increase_on: "2027-02-01", ends_on: null };
+  assert.equal(B.amountDue(41570, plan, "2027-01-10"), 41570);
+  assert.equal(B.amountDue(41570, plan, "2027-02-10"), 42485);
+  assert.equal(B.amountDue(41570, plan, "2028-02-10"), B.increased(42485, 2.2));
+  assert.equal(B.amountDue(41570, { ...plan, increase_percent: null }, "2030-01-01"), 41570);
+});
+
+test("due dates and month arithmetic", () => {
+  assert.equal(B.addMonths("2027-01-31", 1), "2027-02-28");
+  assert.equal(B.addMonths("2027-12-10", 1), "2028-01-10");
+  const plan = { first_due: "2027-01-10", frequency: "monthly", issue_days_before: 10, ends_on: null };
+  assert.deepEqual(B.dueDates(plan, "2026-12-30"), []);
+  assert.deepEqual(B.dueDates(plan, "2026-12-31"), ["2027-01-10"]);
+  assert.deepEqual(B.dueDates(plan, "2027-01-10"), ["2027-01-10"]);
+  assert.deepEqual(B.dueDates(plan, "2027-01-11"), []);          // a missed cycle is not billed late
+  assert.deepEqual(B.dueDates(plan, "2027-01-31"), ["2027-02-10"]);
+  assert.deepEqual(B.dueDates({ ...plan, ends_on: "2027-01-31" }, "2027-01-31"), []);
+  assert.deepEqual(B.dueDates({ ...plan, frequency: "quarterly" }, "2027-04-01"), ["2027-04-10"]);
+  assert.equal(B.nextDueDate(plan, "2027-01-11"), "2027-02-10");
+  assert.equal(B.money(261852), "$2,618.52");
+  assert.equal(B.money(5), "$0.05");
+});
+
+test("form fields and queries", () => {
+  assert.deepEqual(B.form({ a: 1, b: { c: ["x", "y"], d: { e: "f g" } }, n: null }),
+    ["a=1", "b%5Bc%5D%5B0%5D=x", "b%5Bc%5D%5B1%5D=y", "b%5Bd%5D%5Be%5D=f%20g"]);
+  assert.equal(B.toQuery({ eq: { id: "x", status: "open" }, in: { id: ["a", "b c"] }, lte: { due_date: "2027-01-10" }, isNull: ["emailed_at"], order: "number.asc" }),
+    "id=eq.x&status=eq.open&id=in.(a%2C%22b%20c%22)&due_date=lte.2027-01-10&emailed_at=is.null&order=number.asc");
+});
+
+async function sign(body, secret, t) {
+  return `t=${t},v1=${crypto.createHmac("sha256", secret).update(t + "." + body).digest("hex")},v0=junk`;
+}
+test("webhook signature", async () => {
+  const body = '{"id":"evt_1"}', now = 1800000000;
+  const good = await sign(body, "whsec_a", now);
+  assert.equal(await B.verifyStripeSignature(body, good, "whsec_a", now), true);
+  assert.equal(await B.verifyStripeSignature(body, good, "whsec_b", now), false);
+  assert.equal(await B.verifyStripeSignature(body + " ", good, "whsec_a", now), false);
+  assert.equal(await B.verifyStripeSignature(body, good, "whsec_a", now + 301), false);
+  assert.equal(await B.verifyStripeSignature(body, "v1=abc", "whsec_a", now), false);
+  assert.equal(await B.verifyStripeSignature(body, good, "", now), false);
+});
+
+test("the run does nothing while billing is off", async () => {
+  const w = world(ny("2026-12-31", 10));
+  w.tables.billing_settings[0].enabled = false;
+  const out = await w.b.run();
+  assert.equal(out.enabled, false);
+  assert.equal(w.tables.billing_invoices.length, 0);
+  assert.equal(w.mail.sent.length, 0);
+});
+
+test("invoices are made once, emailed from 9AM, and never twice", async () => {
+  const w = world(ny("2026-12-30", 10));
+  await w.b.run();
+  assert.equal(w.tables.billing_invoices.length, 0);
+
+  w.clock.at = ny("2026-12-31", 8);
+  let out = await w.b.run();
+  assert.equal(out.invoices_made, 6);
+  assert.equal(w.mail.sent.length, 0, "nothing before 9AM");
+  assert.deepEqual(w.tables.billing_invoices.map((i) => i.amount_cents).sort(), [34364, 38959, 41570, 48569, 49195, 49195]);
+  assert.ok(w.tables.billing_invoices.every((i) => i.due_date === "2027-01-10" && i.description === "Common charges, January 2027"));
+
+  w.clock.at = ny("2026-12-31", 9);
+  out = await w.b.run();
+  assert.equal(out.invoices_made, 0);
+  // Evan, Mitch, Amanda and Ali have emails. Nancy's person has none, and nobody is tied to the last two.
+  assert.deepEqual(w.mail.sent.map((m) => m.to).sort(), ["ali@example.com", "amanda@example.com", "evan@example.com", "mitch@example.com"]);
+  assert.equal(out.invoices_emailed, 3);
+  assert.match(w.mail.sent[0].subject, /Common charges, January 2027: \$415\.70 due January 10, 2027/);
+  assert.match(w.mail.sent[0].html, /Autopay is off/);
+  assert.equal(w.tables.billing_invoices.filter((i) => i.emailed_at).length, 3);
+
+  w.clock.at = ny("2026-12-31", 10);
+  out = await w.b.run();
+  assert.equal(out.invoices_emailed, 0);
+  assert.equal(w.mail.sent.length, 4);
+  assert.equal(w.stripe.calls.length, 0, "nothing is charged before the due date");
+});
+
+test("an email that could not be sent is tried again", async () => {
+  const w = world(ny("2026-12-31", 9));
+  w.mail.down = true;
+  await w.b.run();
+  assert.equal(w.tables.billing_invoices.filter((i) => i.emailed_at).length, 0);
+  w.mail.down = false;
+  w.clock.at = ny("2026-12-31", 10);
+  await w.b.run();
+  assert.equal(w.tables.billing_invoices.filter((i) => i.emailed_at).length, 3);
+});
+
+test("autopay debits once on the due date and the webhook settles it", async () => {
+  const w = world(ny("2026-12-31", 9));
+  Object.assign(w.tables.billing_units[0], { autopay: true, pm_id: "pm_evan", pm_label: "TEST BANK ending 6789", stripe_customer_id: "cus_evan" });
+  await w.b.run();
+  const evanMail = w.mail.sent.find((m) => m.to === "evan@example.com");
+  assert.match(evanMail.html, /Autopay will take \$415\.70 from TEST BANK ending 6789 on January 10, 2027/);
+  assert.doesNotMatch(evanMail.html, /Pay now/);
+
+  w.clock.at = ny("2027-01-09", 12);
+  await w.b.run();
+  assert.equal(w.stripe.calls.filter((c) => c.path === "payment_intents").length, 0);
+
+  w.clock.at = ny("2027-01-10", 8);
+  await w.b.run();
+  assert.equal(w.stripe.calls.filter((c) => c.path === "payment_intents").length, 0, "not before 9AM");
+
+  w.clock.at = ny("2027-01-10", 9);
+  let out = await w.b.run();
+  assert.equal(out.autopay_started, 1);
+  const call = w.stripe.calls.find((c) => c.path === "payment_intents");
+  assert.equal(call.params.amount, 41570);
+  assert.equal(call.params.customer, "cus_evan");
+  assert.equal(call.params.payment_method, "pm_evan");
+  assert.deepEqual(call.params.payment_method_types, ["us_bank_account"]);
+  const inv = w.tables.billing_invoices.find((i) => i.unit_id === "u1");
+  assert.equal(call.params.metadata.invoices, inv.id);
+  assert.equal(inv.status, "processing");
+  assert.equal(inv.autopay_tried_on, "2027-01-10");
+  assert.equal(w.tables.billing_payments.length, 1);
+  assert.equal(w.tables.billing_payments[0].status, "processing");
+
+  w.clock.at = ny("2027-01-10", 10);
+  out = await w.b.run();
+  assert.equal(out.autopay_started, 0);
+  assert.equal(w.stripe.calls.filter((c) => c.path === "payment_intents" && c.method === "POST").length, 1, "one debit only");
+
+  const pi = Object.values(w.stripe.objects).find((o) => o.id.startsWith("pi_"));
+  const before = w.mail.sent.length;
+  pi.status = "succeeded";
+  assert.deepEqual(await w.b.handleEvent({ id: "evt_1", type: "payment_intent.succeeded", data: { object: { id: pi.id } } }), { handled: "payment_intent.succeeded" });
+  assert.equal(inv.status, "paid");
+  assert.equal(inv.paid_on, "2027-01-10");
+  assert.equal(w.tables.billing_payments[0].status, "succeeded");
+  assert.equal(w.mail.sent.length, before + 1);
+  assert.match(w.mail.sent.at(-1).subject, /Payment received: \$415\.70/);
+
+  // Stripe redelivers, and also sends the event under a new id.
+  assert.deepEqual(await w.b.handleEvent({ id: "evt_1", type: "payment_intent.succeeded", data: { object: { id: pi.id } } }), { duplicate: true });
+  await w.b.handleEvent({ id: "evt_2", type: "payment_intent.succeeded", data: { object: { id: pi.id } } });
+  assert.equal(w.mail.sent.length, before + 1, "one receipt");
+  // A late "processing" does not undo the result.
+  pi.status = "processing";
+  await w.b.handleEvent({ id: "evt_3", type: "payment_intent.processing", data: { object: { id: pi.id } } });
+  assert.equal(inv.status, "paid");
+});
+
+test("a failed bank payment reopens the invoice, tells the owner and the banking holder, and is not retried", async () => {
+  const w = world(ny("2027-01-10", 9));
+  w.tables.billing_plans[0].active = false;
+  Object.assign(w.tables.billing_units[1], { autopay: true, pm_id: "pm_mitch", pm_label: "TEST BANK ending 1111", stripe_customer_id: "cus_m" });
+  w.tables.billing_invoices.push({ id: "inv1", number: 1001, unit_id: "u2", plan_id: "p1", period: "2027-01-10", description: "Common charges, January 2027",
+    amount_cents: 49195, issued_on: "2026-12-31", due_date: "2027-01-10", status: "open", paid_on: null, emailed_at: "x", autopay_tried_on: null, reminded_on: null });
+  await w.b.run();
+  const inv = w.tables.billing_invoices[0];
+  assert.equal(inv.status, "processing");
+  const pi = Object.values(w.stripe.objects).find((o) => o.id.startsWith("pi_"));
+  Object.assign(pi, { status: "requires_payment_method", last_payment_error: { message: "Insufficient funds." } });
+  w.mail.sent.length = 0;
+  await w.b.handleEvent({ id: "evt_f", type: "payment_intent.payment_failed", data: { object: { id: pi.id } } });
+  assert.equal(inv.status, "open");
+  assert.equal(w.tables.billing_payments[0].status, "failed");
+  assert.equal(w.tables.billing_payments[0].failure, "Insufficient funds.");
+  // Mitch and Amanda own it, and Evan holds banking.
+  assert.deepEqual(w.mail.sent.map((m) => m.to).sort(), ["amanda@example.com", "evan@example.com", "mitch@example.com"]);
+  assert.match(w.mail.sent.find((m) => m.to === "mitch@example.com").subject, /Payment failed: \$491\.95 for Apt 3/);
+
+  w.clock.at = ny("2027-01-10", 11);
+  await w.b.run();
+  assert.equal(w.stripe.calls.filter((c) => c.path === "payment_intents" && c.method === "POST").length, 1, "autopay tries once");
+
+  // Past due the next day, then every 7 days.
+  w.mail.sent.length = 0;
+  w.clock.at = ny("2027-01-11", 9);
+  assert.equal((await w.b.run()).reminders, 1);
+  assert.match(w.mail.sent[0].subject, /Past due: Common charges, January 2027, \$491\.95/);
+  w.clock.at = ny("2027-01-12", 9);
+  assert.equal((await w.b.run()).reminders, 0);
+  w.clock.at = ny("2027-01-18", 9);
+  assert.equal((await w.b.run()).reminders, 1);
+});
+
+test("a debit Stripe refuses outright leaves the invoice open and does not loop", async () => {
+  const w = world(ny("2027-01-10", 9));
+  w.tables.billing_plans[0].active = false;
+  Object.assign(w.tables.billing_units[0], { autopay: true, pm_id: "pm_evan", stripe_customer_id: "cus_e" });
+  w.tables.billing_invoices.push({ id: "inv1", number: 1001, unit_id: "u1", plan_id: "p1", period: "2027-01-10", description: "Common charges, January 2027",
+    amount_cents: 41570, issued_on: "2026-12-31", due_date: "2027-01-10", status: "open", paid_on: null, emailed_at: "x", autopay_tried_on: null, reminded_on: null });
+  w.stripe.fail = (m, p) => p === "payment_intents";
+  w.stripe.failMessage = "This bank account is blocked.";
+  const out = await w.b.run();
+  assert.equal(out.autopay_started, 0);
+  assert.equal(w.tables.billing_invoices[0].status, "open");
+  assert.equal(w.tables.billing_invoices[0].autopay_tried_on, "2027-01-10");
+  assert.match(w.mail.sent[0].html, /This bank account is blocked\./);
+  w.clock.at = ny("2027-01-10", 10);
+  await w.b.run();
+  assert.equal(w.stripe.calls.filter((c) => c.path === "payment_intents").length, 1);
+});
+
+test("the increase is on invoices due after February 1 even when made before it", async () => {
+  const w = world(ny("2027-01-31", 9));
+  await w.b.run();
+  assert.equal(w.tables.billing_invoices.find((i) => i.unit_id === "u1").amount_cents, 42485);
+  assert.equal(w.tables.billing_plan_amounts[0].amount_cents, 41570, "stored amounts wait for the date");
+  w.clock.at = ny("2027-02-01", 9);
+  await w.b.run();
+  assert.equal(w.tables.billing_plan_amounts[0].amount_cents, 42485);
+  assert.equal(w.tables.billing_invoices.length, 6, "no second February invoice");
+  w.clock.at = ny("2027-02-28", 9);
+  await w.b.run();
+  assert.equal(w.tables.billing_invoices.filter((i) => i.unit_id === "u1" && i.due_date === "2027-03-10")[0].amount_cents, 42485);
+});
+
+const WHO = (w, email, admin = false) => w.b.whoFor(email, admin);
+function addInvoice(w, id, unit, cents, extra = {}) {
+  w.tables.billing_invoices.push({ id, number: 1000 + w.tables.billing_invoices.length + 1, unit_id: unit, plan_id: null, period: null, description: "Roof assessment",
+    amount_cents: cents, issued_on: "2027-01-01", due_date: "2027-01-20", status: "open", paid_on: null, emailed_at: "x", autopay_tried_on: null, reminded_on: null, ...extra });
+}
+
+test("roles", async () => {
+  const w = world(ny("2027-01-05", 10));
+  assert.deepEqual(await WHO(w, "evan@example.com"), { email: "evan@example.com", name: "Evan Appleby", board: true, manager: true, memberId: "m1", unitId: "u1" });
+  assert.equal((await WHO(w, "mitch@example.com")).manager, false);
+  const ali = await WHO(w, "ali@example.com");
+  assert.equal(ali.board, false); assert.equal(ali.unitId, "u3");
+  const stranger = await WHO(w, "x@example.com");
+  assert.equal(stranger.board || !!stranger.unitId, false);
+  // An admin email manages billing only while nobody holds banking.
+  assert.equal((await WHO(w, "x@example.com", true)).manager, false);
+  w.state.managerNow = null;
+  assert.equal((await WHO(w, "x@example.com", true)).manager, true);
+});
+
+test("paying by card adds the fee, and only for your own apartment", async () => {
+  const w = world(ny("2027-01-05", 10));
+  addInvoice(w, "i1", "u3", 49195);
+  addInvoice(w, "i2", "u1", 41570);
+  const ali = await WHO(w, "ali@example.com");
+  await assert.rejects(w.b.pay(ali, { invoices: ["i2"], method: "card" }), /not this apartment/);
+  await assert.rejects(w.b.pay(ali, { invoices: [], method: "card" }), /Choose an invoice/);
+  const r = await w.b.pay(ali, { invoices: ["i1"], method: "card" });
+  assert.match(r.url, /^https:\/\/checkout\.stripe\.test\//);
+  const s = w.stripe.calls.find((c) => c.path === "checkout/sessions").params;
+  assert.deepEqual(s.payment_method_types, ["card"]);
+  const total = s.line_items.reduce((n, l) => n + l.price_data.unit_amount, 0);
+  assert.equal(total, B.cardTotal(49195, 2.9, 30));
+  assert.equal(s.line_items[1].price_data.product_data.name, "Card fee");
+  assert.equal(s.payment_intent_data.metadata.fee_cents, total - 49195);
+  assert.equal(s.payment_intent_data.metadata.method, "card");
+  assert.equal(s.success_url, "https://site.test/?paid={CHECKOUT_SESSION_ID}#mine");
+  assert.equal(w.tables.billing_units[2].stripe_customer_id, "cus_1");
+  assert.equal(w.tables.billing_invoices[0].status, "open", "open until Stripe says otherwise");
+
+  w.tables.billing_settings[0].cards_enabled = false;
+  await assert.rejects(w.b.pay(ali, { invoices: ["i1"], method: "card" }), /switched off/);
+});
+
+test("a card payment coming back from Stripe is recorded with its fee, and a declined card is not", async () => {
+  const w = world(ny("2027-01-05", 10));
+  addInvoice(w, "i1", "u3", 49195);
+  const ali = await WHO(w, "ali@example.com");
+  await w.b.pay(ali, { invoices: ["i1"], method: "card" });
+  const session = Object.values(w.stripe.objects)[0];
+  const fee = B.cardTotal(49195, 2.9, 30) - 49195;
+  const pi = { id: "pi_card", status: "requires_payment_method", last_payment_error: { message: "Your card was declined." },
+    metadata: { invoices: "i1", unit_id: "u3", method: "card", fee_cents: String(fee) } };
+  w.stripe.objects.pi_card = pi;
+  session.payment_intent = "pi_card";
+  await w.b.handleEvent({ id: "e1", type: "payment_intent.payment_failed", data: { object: { id: "pi_card" } } });
+  assert.equal(w.tables.billing_payments.length, 0);
+  assert.equal(w.mail.sent.length, 0, "no failure email while they are still on Stripe's page");
+
+  pi.status = "succeeded"; delete pi.last_payment_error;
+  await assert.rejects(w.b.confirm(await WHO(w, "mitch@example.com"), { session: session.id }), /not this apartment/);
+  await assert.rejects(w.b.confirm(ali, { session: "nope" }), /not a Stripe session/);
+  await w.b.confirm(ali, { session: session.id });
+  assert.equal(w.tables.billing_invoices[0].status, "paid");
+  assert.deepEqual([w.tables.billing_payments[0].method, w.tables.billing_payments[0].fee_cents, w.tables.billing_payments[0].amount_cents], ["card", fee, 49195]);
+  assert.match(w.mail.sent[0].html, /Paid by card, with a card fee of \$15\.01/);
+  await w.b.handleEvent({ id: "e2", type: "checkout.session.completed", data: { object: session } });
+  assert.equal(w.tables.billing_payments.length, 1);
+  assert.equal(w.mail.sent.length, 1);
+});
+
+test("paying by bank: Stripe's page without a linked bank, a direct debit with one, never twice", async () => {
+  const w = world(ny("2027-01-05", 10));
+  addInvoice(w, "i1", "u3", 49195);
+  addInvoice(w, "i2", "u3", 20000);
+  const ali = await WHO(w, "ali@example.com");
+  let r = await w.b.pay(ali, { invoices: ["i1"], method: "bank" });
+  assert.ok(r.url);
+  const s = w.stripe.calls.find((c) => c.path === "checkout/sessions").params;
+  assert.deepEqual(s.payment_method_types, ["us_bank_account"]);
+  assert.equal(s.line_items.length, 1);
+  assert.equal(s.payment_intent_data.setup_future_usage, "off_session");
+
+  Object.assign(w.tables.billing_units[2], { pm_id: "pm_ali", pm_label: "TEST BANK ending 6789" });
+  r = await w.b.pay(ali, { invoices: ["i1", "i2"], method: "bank" });
+  assert.deepEqual(r, { started: true });
+  const call = w.stripe.calls.find((c) => c.path === "payment_intents");
+  assert.equal(call.params.amount, 69195, "one debit for both");
+  assert.equal(call.params.metadata.invoices, "i1,i2");
+  assert.deepEqual(w.tables.billing_invoices.map((i) => i.status), ["processing", "processing"]);
+  assert.equal(w.tables.billing_payments.length, 2);
+  await assert.rejects(w.b.pay(ali, { invoices: ["i1"], method: "bank" }), /already paid or being paid/);
+
+  // The banking holder can debit another apartment's linked bank, nobody else.
+  addInvoice(w, "i3", "u3", 1000);
+  await assert.rejects(w.b.charge(await WHO(w, "mitch@example.com"), { invoice: "i3" }), /Only the person responsible for banking/);
+  assert.deepEqual(await w.b.charge(await WHO(w, "evan@example.com"), { invoice: "i3" }), { started: true });
+  await assert.rejects(w.b.charge(await WHO(w, "evan@example.com"), { invoice: "i3" }), /already paid or being paid/);
+});
+
+test("linking a bank turns autopay on, a mandate ending turns it off", async () => {
+  const w = world(ny("2027-01-05", 10));
+  const ali = await WHO(w, "ali@example.com");
+  const r = await w.b.setup(ali);
+  assert.ok(r.url);
+  const s = w.stripe.calls.find((c) => c.path === "checkout/sessions").params;
+  assert.equal(s.mode, "setup");
+  assert.equal(s.setup_intent_data.metadata.unit_id, "u3");
+  const session = Object.values(w.stripe.objects)[0];
+  w.stripe.objects.seti_1 = { id: "seti_1", status: "succeeded", mandate: "mandate_1", metadata: { unit_id: "u3" },
+    payment_method: { id: "pm_new", us_bank_account: { bank_name: "CHASE", last4: "4242" } } };
+  session.setup_intent = "seti_1";
+  assert.deepEqual(await w.b.confirm(ali, { session: session.id }), { linked: true });
+  const u = w.tables.billing_units[2];
+  assert.deepEqual([u.pm_id, u.pm_label, u.pm_mandate, u.autopay], ["pm_new", "CHASE ending 4242", "mandate_1", true]);
+  const mine = await w.b.me(ali);
+  assert.deepEqual(mine.unit, { id: "u3", name: "Ali Bahrampour", apartment: null, autopay: true, bank: "CHASE ending 4242" });
+  assert.equal(mine.role, "owner");
+
+  assert.deepEqual(await w.b.setAutopay(ali, false), { autopay: false });
+  assert.equal(u.autopay, false);
+  await w.b.setAutopay(ali, true);
+  await w.b.handleEvent({ id: "e9", type: "mandate.updated", data: { object: { id: "mandate_1", status: "inactive" } } });
+  assert.deepEqual([u.pm_id, u.autopay], [null, false]);
+  assert.match(w.mail.sent.at(-1).subject, /Autopay is off for Ali Bahrampour/);
+  await assert.rejects(w.b.setAutopay(ali, true), /Link a bank account first/);
+
+  // Deposits still to be confirmed.
+  w.stripe.objects.seti_2 = { id: "seti_2", status: "requires_action", metadata: { unit_id: "u3" }, payment_method: "pm_x" };
+  session.setup_intent = "seti_2";
+  assert.deepEqual(await w.b.confirm(ali, { session: session.id }), { pending: true });
+  assert.equal(u.pm_id, null);
+});
+
+test("a dispute reopens the invoice and tells the banking holder", async () => {
+  const w = world(ny("2027-01-05", 10));
+  addInvoice(w, "i1", "u3", 49195, { status: "paid", paid_on: "2027-01-03" });
+  w.tables.billing_payments.push({ id: "pay1", invoice_id: "i1", unit_id: "u3", amount_cents: 49195, fee_cents: 0, method: "bank", status: "succeeded", stripe_pi: "pi_d" });
+  await w.b.handleEvent({ id: "e1", type: "charge.dispute.created", data: { object: { payment_intent: "pi_d", reason: "debit_not_authorized" } } });
+  assert.equal(w.tables.billing_invoices[0].status, "open");
+  assert.equal(w.tables.billing_invoices[0].paid_on, null);
+  assert.equal(w.tables.billing_payments[0].status, "disputed");
+  assert.deepEqual(w.mail.sent.map((m) => m.to), ["evan@example.com"]);
+});
+
+test("a new banking holder is announced to the whole board, once", async () => {
+  const w = world(ny("2027-01-05", 3));
+  w.tables.billing_settings[0].enabled = false;
+  assert.equal((await w.b.run()).manager_emails, 0);
+  w.state.managerNow = "m2";
+  const out = await w.b.run({ only: "manager" });
+  assert.equal(out.manager_emails, 3);
+  assert.deepEqual(w.mail.sent.map((m) => m.to).sort(), ["amanda@example.com", "evan@example.com", "mitch@example.com"]);
+  assert.equal(w.mail.sent[0].subject, "Billing is now managed by Mitch Herrera");
+  assert.match(w.mail.sent[0].html, /Before: Evan Appleby\./);
+  assert.equal((await w.b.run({ only: "manager" })).manager_emails, 0);
+  w.state.managerNow = null;
+  await w.b.run();
+  assert.equal(w.mail.sent.at(-1).subject, "Nobody is managing billing");
+});
+
+test("the handler checks who is asking", async () => {
+  const w = world(ny("2027-01-05", 10));
+  addInvoice(w, "i1", "u3", 49195);
+  const handle = B.createHandler(w.deps, { webhookSecret: "whsec_t", isService: async (req) => req.headers.get("authorization") === "Bearer service" });
+  const call = async (route, { method = "POST", email, auth = "Bearer service", body, headers = {} } = {}) => {
+    const h = { ...headers }; if (auth) h.authorization = auth; if (email) h["x-372-email"] = email;
+    const r = await handle(new Request("https://x.supabase.co/functions/v1/billing/" + route, { method, headers: h, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body) }));
+    return [r.status, await r.json()];
+  };
+  assert.equal((await call("me", { method: "GET", email: "ali@example.com", auth: "Bearer anon" }))[0], 401);
+  assert.equal((await call("me", { method: "GET" }))[0], 401);
+  assert.equal((await call("me", { method: "GET", email: "stranger@example.com" }))[0], 403);
+  const [st, me] = await call("me", { method: "GET", email: "ali@example.com" });
+  assert.equal(st, 200);
+  assert.deepEqual([me.role, me.manager, me.invoices.length, me.card.percent], ["owner", false, 1, 2.9]);
+  assert.deepEqual([me.name, me.email], ["Ali Bahrampour", "ali@example.com"]);
+  assert.equal((await call("send", { email: "ali@example.com", body: { invoice: "i1" } }))[0], 403);
+  assert.equal((await call("charge", { email: "mitch@example.com", body: { invoice: "i1" } }))[0], 403);
+  assert.equal((await call("preview", { method: "GET", email: "ali@example.com" }))[0], 403);
+  const [ps, pv] = await call("preview", { method: "GET", email: "mitch@example.com" });
+  assert.equal(ps, 200); assert.match(pv.html, /Roof assessment/); assert.equal(pv.to, "ali@example.com");
+  const [ss, sent] = await call("send", { email: "evan@example.com", body: { invoice: "i1" } });
+  assert.deepEqual([ss, sent.sent, sent.to], [200, 1, ["ali@example.com"]]);
+  assert.equal((await call("pay", { email: "ali@example.com", body: { invoices: ["i1"], method: "card" } }))[0], 200);
+  assert.equal((await call("nothing", { email: "ali@example.com", body: {} }))[0], 404);
+
+  // The webhook needs Stripe's signature and nothing else.
+  const body = JSON.stringify({ id: "evt_w", type: "customer.created", data: { object: {} } });
+  const t = Math.floor(w.clock.at.getTime() / 1000);
+  assert.equal((await call("webhook", { auth: null, body, headers: { "stripe-signature": await sign(body, "whsec_wrong", t) } }))[0], 400);
+  assert.deepEqual(await call("webhook", { auth: null, body, headers: { "stripe-signature": await sign(body, "whsec_t", t) } }), [200, { ignored: "customer.created" }]);
+  // The hourly run is open, like send-reminders, and safe to repeat.
+  assert.equal((await call("run", { auth: null }))[0], 200);
+});
+
+test("email text has no dashes and escapes names", () => {
+  const unit = { id: "u", name: "<b>O'Neil</b>", apartment: null, autopay: false, pm_id: null, pm_label: null };
+  const inv = { id: "i", number: 1001, description: "Common charges, January 2027", amount_cents: 41570, due_date: "2027-01-10" };
+  const m = B.invoiceEmail(inv, unit, { name: "Sam <x>", email: "s@example.com" }, "https://site.test");
+  assert.ok(!m.html.includes("<b>O'Neil"));
+  assert.match(m.html, /Hi Sam,/);
+  const plain = B.toPlain(m.html);
+  assert.match(plain, /Pay now: https:\/\/site\.test\/#mine/);
+  // What the board is sent opens the board's view.
+  const alert = B.managerEmail({ name: "Sam", email: "s@example.com" }, "A", "B", "https://site.test");
+  assert.match(B.toPlain(alert.html), /Open billing: https:\/\/site\.test\/#billing/);
+  assert.ok(!alert.html.includes("#mine"));
+  for (const text of [plain, m.subject]) assert.ok(!/[\u2013\u2014]| - /.test(text), text);
+});

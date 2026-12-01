@@ -107,8 +107,43 @@
       { id: uid(), vendor_id: vendors[1].id, name: "Sample Electrician", email: "info@example.com", phone: null, is_primary: true, position: 0 },
     ];
     tasks[2].account_id = accounts[1].id;
+
+    // Billing. Three sample apartments, one repeating charge, and invoices
+    // in every state.
+    const units = ["Sample Owner One", "Sample Owner Two", "Sample Owner Three"].map((name, i) => ({
+      id: uid(), name, apartment: String(i + 1), position: i, autopay: i === 1,
+      pm_id: i === 1 ? "demo" : null, pm_label: i === 1 ? "Sample Bank ending 4321" : null,
+    }));
+    members[0].billing_unit_id = units[0].id;
+    members[1].billing_unit_id = units[1].id;
+    members[2].billing_unit_id = units[1].id;
+    const plans = [{ id: uid(), name: "Sample common charges", frequency: "monthly", first_due: d(-50),
+      issue_days_before: 10, ends_on: null, increase_percent: 2.2, next_increase_on: d(200), active: true }];
+    const planAmounts = units.map((u, i) => ({ id: uid(), plan_id: plans[0].id, unit_id: u.id, amount_cents: 40000 + i * 5000 }));
+    let num = 1000;
+    const inv = (u, days, status, extra) => Object.assign({
+      id: uid(), number: ++num, unit_id: units[u].id, plan_id: plans[0].id, description: "Sample common charges",
+      amount_cents: planAmounts[u].amount_cents, issued_on: d(days - 10), due_date: d(days), status,
+      paid_on: status === "paid" ? d(days) : null, emailed_at: today.toISOString(),
+    }, extra || {});
+    const invoices = [
+      inv(0, -50, "paid"), inv(1, -50, "paid"), inv(2, -50, "paid"),
+      inv(0, -20, "open"), inv(1, -20, "paid"), inv(2, -20, "processing"),
+      inv(0, 10, "open"), inv(1, 10, "open"), inv(2, 10, "open", { emailed_at: null }),
+      inv(2, 30, "void", { plan_id: null, description: "Sample assessment", amount_cents: 120000 }),
+    ];
+    const payments = invoices.filter((i) => i.status === "paid" || i.status === "processing").map((i, k) => ({
+      id: uid(), invoice_id: i.id, unit_id: i.unit_id, amount_cents: i.amount_cents, fee_cents: 0,
+      method: k === 0 ? "manual" : "bank", note: k === 0 ? "Check 1042" : null,
+      status: i.status === "paid" ? "succeeded" : "processing",
+      created_at: new Date(i.due_date + "T12:00:00").toISOString(),
+      settled_at: i.status === "paid" ? new Date(i.due_date + "T12:00:00").toISOString() : null,
+    }));
+    const billing = { id: 1, enabled: false, cards_enabled: true, card_percent: 2.9, card_fixed_cents: 30,
+      manager_task_id: tasks[1].id };
+
     return { members, roles, vendors, contacts, tasks, links, accounts, settings, schedules, scheduleSlots,
-      slotRanges, slotPeople, secrets, fixtures };
+      slotRanges, slotPeople, secrets, fixtures, units, plans, planAmounts, invoices, payments, billing };
   }
 
   const TABLE = {
@@ -118,6 +153,8 @@
     schedules: "schedules", scheduleSlots: "schedule_slots", fixtures: "fixtures",
     contacts: "vendor_contacts", slotRanges: "schedule_slot_ranges", slotPeople: "schedule_slot_people",
     secrets: "account_secrets",
+    units: "billing_units", plans: "billing_plans", planAmounts: "billing_plan_amounts",
+    invoices: "billing_invoices", payments: "billing_payments", billing: "billing_settings",
   };
 
   function makeDemoStore() {
@@ -125,6 +162,7 @@
     // maintains it after each operation, so the store just hands back rows.
     return {
       async load() { return demoData(); },
+      async loadBilling() { return {}; },
       async insert(_kind, row) { return Object.assign({ id: crypto.randomUUID() }, row); },
       async update(_kind, _id, patch) { return patch; },
       async upsert(_kind, row) { return row; },
@@ -167,10 +205,24 @@
           // Empty without the proxy, since the anon key cannot read this table.
           q(client.from(TABLE.secrets).select("*")).catch(() => []),
         ]);
-        return {
+        return Object.assign({
           members, roles, vendors, contacts, tasks, links, accounts,
           settings: settings[0] || null, schedules, scheduleSlots, fixtures, slotRanges, slotPeople, secrets,
-        };
+        }, await this.loadBilling());
+      },
+      // The billing tables, which only the proxy can read. Loaded again
+      // after anything changes at Stripe.
+      async loadBilling() {
+        const none = () => [];
+        const [units, plans, planAmounts, invoices, payments, billing] = await Promise.all([
+          q(client.from(TABLE.units).select("*").order("position")).catch(none),
+          q(client.from(TABLE.plans).select("*").order("created_at")).catch(none),
+          q(client.from(TABLE.planAmounts).select("*")).catch(none),
+          q(client.from(TABLE.invoices).select("*").order("due_date", { ascending: false })).catch(none),
+          q(client.from(TABLE.payments).select("*").order("created_at")).catch(none),
+          q(client.from(TABLE.billing).select("*").eq("id", 1)).catch(none),
+        ]);
+        return { units, plans, planAmounts, invoices, payments, billing: billing[0] || null };
       },
       async insert(kind, row) {
         return (await q(client.from(TABLE[kind]).insert(row).select()))[0];
@@ -218,7 +270,8 @@
   // State and helpers
   // ------------------------------------------------------------------
   let S = { members: [], roles: [], vendors: [], contacts: [], tasks: [], links: [], accounts: [],
-    settings: null, schedules: [], scheduleSlots: [], slotRanges: [], slotPeople: [], secrets: [], fixtures: [] };
+    settings: null, schedules: [], scheduleSlots: [], slotRanges: [], slotPeople: [], secrets: [], fixtures: [],
+    units: [], plans: [], planAmounts: [], invoices: [], payments: [], billing: null };
   const $ = (id) => document.getElementById(id);
 
   function esc(s) {
@@ -296,7 +349,9 @@
   function emailKey(m) { return String((m && m.email) || "").trim().toLowerCase(); }
   async function hashEmails() {
     if (!window.crypto || !crypto.subtle) return;
-    for (const m of S.members) {
+    // The signed in person too, for the account menu. An owner who is not
+    // on the board is not among the members this page can load.
+    for (const m of S.members.concat(ME && ME.email ? [{ email: ME.email }] : [])) {
       const key = emailKey(m);
       if (!key || gravatar.has(key)) continue;
       try {
@@ -672,6 +727,7 @@
     renderFixtures();
     renderSchedules();
     renderSettings();
+    renderBilling();
   }
 
   // ------------------------------------------------------------------
@@ -1900,6 +1956,775 @@
   $("btn-new-schedule").addEventListener("click", () => openScheduleModal(null));
 
   // ------------------------------------------------------------------
+  // Billing: common charges and other invoices, paid through Stripe
+  // ------------------------------------------------------------------
+  // The billing tables have no anon access at all, so like passwords they
+  // only exist in demo mode or behind the proxy.
+  const billingAvailable = demoMode || !!CFG.USE_PROXY;
+  // Who is signed in, from the billing function: their role, whether they
+  // hold the banking responsibility, and their own apartment with its
+  // invoices and payments. Null when the function could not be reached.
+  let ME = null;
+  let billingError = "";
+  const isManager = () => !!(ME && ME.manager);
+  // An owner who is not on the board sees their own apartment and nothing
+  // else. The proxy enforces that. This only decides what to draw.
+  const ownerMode = () => !!(ME && ME.role === "owner");
+  // A board member tied to an apartment can switch to exactly what an
+  // owner sees, from the account menu at the right of the top bar. The
+  // address reads #mine while they are there, which the billing emails link
+  // to. Switching back returns to the tab they left.
+  let viewAs = "board";
+  let currentView = "dashboard", boardView = "dashboard";
+  const canSwitch = () => !!(ME && ME.role === "board" && ME.unit);
+  const ownerView = () => ownerMode() || (viewAs === "owner" && canSwitch());
+  function setOwnerView(on) {
+    const want = !!on && canSwitch();
+    if (want === (viewAs === "owner")) return;
+    if (want) boardView = currentView;
+    viewAs = want ? "owner" : "board";
+    renderBilling();
+    showView(want ? "billing" : boardView);
+    window.scrollTo(0, 0);
+  }
+
+  // ---------------- account menu ----------------
+  // The signed in person's picture, from Gravatar, over their initials. It
+  // opens a menu with the two views, for someone who has both, and Sign
+  // out, which ends the Cloudflare Access session and so only shows where
+  // Access is in front of the site.
+  function initials(name) {
+    const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
+    return ((parts[0] || "").charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : "")).toUpperCase();
+  }
+  function whoAmI() {
+    const m = ME && ME.member_id ? memberById(ME.member_id) : null;
+    return { name: (ME && ME.name) || (m && m.name) || "", email: (ME && ME.email) || (m && m.email) || "" };
+  }
+  const TICK = '<svg class="tick" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 8.5l3.5 3.5 7.5-8" ' +
+    'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const PERSON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><circle cx="12" cy="8.5" r="4" ' +
+    'fill="currentColor"/><path d="M4 20.5c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z" fill="currentColor"/></svg>';
+  function renderUserMenu() {
+    const signOut = !!CFG.USE_PROXY, both = canSwitch();
+    $("user-menu-wrap").hidden = !(signOut || both);
+    const who = whoAmI();
+    const hash = gravatar.get(emailKey(who));
+    const letters = initials(who.name || who.email);
+    $("user-btn").innerHTML = '<span class="avatar avatar-menu" aria-hidden="true">' + (letters ? esc(letters) : PERSON) +
+      (hash && !noGravatar.has(hash) ? '<img src="https://gravatar.com/avatar/' + hash + '?s=128&d=404" data-h="' + hash +
+        '" alt="" referrerpolicy="no-referrer">' : "") + "</span>";
+    $("user-btn").setAttribute("aria-label", who.name ? "Account menu, " + who.name : "Account menu");
+    const mine = ownerView();
+    const view = (as, label) => '<button type="button" class="user-item" role="menuitemradio" data-view-as="' + as +
+      '" aria-checked="' + ((as === "owner") === mine) + '">' + TICK + label + "</button>";
+    $("user-menu").innerHTML =
+      (who.name || who.email ? '<div class="user-who">' + (who.name ? '<div class="user-name">' + esc(who.name) + "</div>" : "") +
+        (who.email ? '<div class="user-mail">' + esc(who.email) + "</div>" : "") + "</div>" : "") +
+      (both ? view("board", "Board member") + view("owner", "Apartment owner") : "") +
+      (signOut ? (both ? '<div class="user-sep" role="separator"></div>' : "") +
+        '<a class="user-item" role="menuitem" href="/cdn-cgi/access/logout">' + TICK + "Sign out</a>" : "");
+  }
+  function userMenuOpen() { return !$("user-menu").hidden; }
+  function closeUserMenu(refocus) {
+    if (!userMenuOpen()) return;
+    $("user-menu").hidden = true;
+    $("user-btn").setAttribute("aria-expanded", "false");
+    if (refocus) $("user-btn").focus();
+  }
+  function openUserMenu() {
+    $("user-menu").hidden = false;
+    $("user-btn").setAttribute("aria-expanded", "true");
+    const items = Array.from($("user-menu").querySelectorAll(".user-item"));
+    const start = items.find((x) => x.getAttribute("aria-checked") === "true") || items[0];
+    if (start) start.focus();
+  }
+  $("user-btn").addEventListener("click", () => { if (userMenuOpen()) closeUserMenu(true); else openUserMenu(); });
+  $("user-menu").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-view-as]");
+    if (!b) return;
+    closeUserMenu(true);
+    setOwnerView(b.dataset.viewAs === "owner");
+  });
+  // Arrow keys move through the menu, Escape closes it and hands focus back,
+  // and Tab or a click anywhere else closes it. It does not close on losing
+  // focus, because Safari does not focus a button that is clicked, so the
+  // menu would vanish under the pointer before the click landed.
+  $("user-menu-wrap").addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && userMenuOpen()) { e.stopPropagation(); closeUserMenu(true); return; }
+    if (e.key === "Tab") { closeUserMenu(false); return; }
+    if (e.key === "ArrowDown" && !userMenuOpen()) { e.preventDefault(); openUserMenu(); return; }
+    if (!userMenuOpen() || !["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const items = Array.from($("user-menu").querySelectorAll(".user-item"));
+    const at = items.indexOf(document.activeElement);
+    const next = e.key === "Home" ? 0 : e.key === "End" ? items.length - 1
+      : (at + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length;
+    if (items[next]) items[next].focus();
+  });
+  document.addEventListener("click", (e) => { if (!$("user-menu-wrap").contains(e.target)) closeUserMenu(false); });
+
+  // A mistake in a form is said plainly. Anything else went wrong.
+  function invalid(message, el) {
+    if (el) el.focus();
+    const e = new Error(message);
+    e.invalid = true;
+    return e;
+  }
+  function billFail(err) { if (err && err.invalid) toast(err.message, true); else fail(err); }
+
+  // Money is whole cents in the billing tables.
+  function fmtCents(c) { return fmtMoney((c || 0) / 100); }
+  function centsInput(c) { return c == null ? "" : (c / 100).toFixed(2); }
+  /** Cents from typed dollars. Null when empty, NaN when it is not an amount. */
+  function toCents(str) {
+    const s = String(str || "").replace(/[$,\s]/g, "");
+    if (!s) return null;
+    if (!/^\d+(\.\d{1,2})?$/.test(s)) return NaN;
+    return Math.round(Number(s) * 100);
+  }
+  function unitById(id) { return S.units.find((u) => u.id === id); }
+  function unitLabel(u) { const a = apartment(u.apartment); return a ? "Apt " + a : u.name; }
+  function sortedUnits() {
+    return S.units.slice().sort((a, b) => (a.position || 0) - (b.position || 0) || a.name.localeCompare(b.name));
+  }
+  function peopleOfUnit(id) { return S.members.filter((m) => m.billing_unit_id === id); }
+
+  // An unpaid invoice past its due date reads as past due. That is worked
+  // out here, never stored.
+  function invoiceState(i) {
+    if (i.status !== "open") return i.status;
+    return i.due_date < todayStr() ? "pastdue" : "open";
+  }
+  const INVOICE_LABEL = { open: "Due", pastdue: "Past due", processing: "Processing", paid: "Paid", void: "Void" };
+  const INVOICE_BADGE = { open: "open", pastdue: "high", processing: "cat", paid: "done", void: "canceled" };
+  function invoiceBadge(i) {
+    const st = invoiceState(i);
+    return '<span class="badge badge-' + INVOICE_BADGE[st] + '">' + INVOICE_LABEL[st] + "</span>";
+  }
+  const METHOD_LABEL = { bank: "by bank", card: "by card", manual: "recorded by the board" };
+  const PAYMENT_LABEL = { processing: "Processing", succeeded: "Paid", failed: "Failed", refunded: "Refunded", disputed: "Disputed" };
+
+  // What a card payer is charged so the building receives the invoice
+  // amount after Stripe's fee. The fee is taken on the total, fee included,
+  // so this divides. The billing function does the same sum and is the one
+  // that counts.
+  function cardRates() {
+    if (ME && ME.card) return ME.card;
+    const s = S.billing || {};
+    return { enabled: s.cards_enabled !== false, percent: s.card_percent == null ? 2.9 : s.card_percent,
+      fixed_cents: s.card_fixed_cents == null ? 30 : s.card_fixed_cents };
+  }
+  function cardTotal(cents) {
+    const r = cardRates();
+    return Math.ceil((cents + Number(r.fixed_cents || 0)) * 100000 / (100000 - Math.round(Number(r.percent || 0) * 1000)));
+  }
+
+  /** The next due date of a repeating charge, or null once it has ended. */
+  function planNextDue(p) {
+    for (let k = 0; k < 2400; k++) {
+      const due = k ? advanceDate(p.first_due, p.frequency, k) : p.first_due;
+      if (!due || (p.ends_on && due > p.ends_on)) return null;
+      if (due >= todayStr()) return due;
+    }
+    return null;
+  }
+  const PLAN_LABEL = { monthly: "Monthly", quarterly: "Quarterly", annual: "Yearly" };
+
+  // ---------------- the billing function ----------------
+  async function billingCall(route, body) {
+    if (demoMode) return demoBilling(route, body || {});
+    const resp = await fetch(apiBase() + "/functions/v1/billing/" + route, {
+      method: body ? "POST" : "GET",
+      headers: { "Content-Type": "application/json" },
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const text = await resp.text();
+    let data;
+    try { data = JSON.parse(text); } catch (e) { data = { error: text || "The billing function did not answer." }; }
+    if (!resp.ok || data.error) throw new Error(data.error || data.message || "The billing function returned " + resp.status + ".");
+    return data;
+  }
+
+  // Demo mode has no Stripe, so each action just changes the sample data.
+  function demoMe() {
+    const as = new URLSearchParams(location.search).get("as");
+    const u = sortedUnits()[0];
+    const invoices = S.invoices.filter((i) => i.unit_id === u.id && i.status !== "void")
+      .sort((a, b) => b.due_date.localeCompare(a.due_date));
+    return {
+      role: as === "owner" ? "owner" : "board", manager: as !== "owner" && as !== "board",
+      name: S.members[0].name, email: S.members[0].email, member_id: S.members[0].id,
+      enabled: !!S.billing.enabled, card: { enabled: !!S.billing.cards_enabled, percent: 2.9, fixed_cents: 30 },
+      unit: { id: u.id, name: u.name, apartment: u.apartment, autopay: !!(u.autopay && u.pm_id), bank: u.pm_id ? u.pm_label : null },
+      invoices, payments: S.payments.filter((p) => p.unit_id === u.id),
+    };
+  }
+  function demoBilling(route, body) {
+    const u = sortedUnits()[0];
+    const settle = (ids, method) => ids.forEach((id) => {
+      const inv = S.invoices.find((i) => i.id === id);
+      if (!inv || inv.status !== "open") return;
+      Object.assign(inv, { status: "paid", paid_on: todayStr() });
+      S.payments.push({ id: crypto.randomUUID(), invoice_id: inv.id, unit_id: inv.unit_id, amount_cents: inv.amount_cents,
+        fee_cents: method === "card" ? cardTotal(inv.amount_cents) - inv.amount_cents : 0, method, status: "succeeded",
+        created_at: new Date().toISOString(), settled_at: new Date().toISOString() });
+    });
+    if (route === "setup") Object.assign(u, { pm_id: "demo", pm_label: "Sample Bank ending 6789", autopay: true });
+    if (route === "forget") Object.assign(u, { pm_id: null, pm_label: null, autopay: false });
+    if (route === "autopay") u.autopay = !!body.on;
+    if (route === "pay") settle(body.invoices || [], body.method === "card" ? "card" : "bank");
+    if (route === "charge") settle([body.invoice], "bank");
+    if (route === "send") return { sent: 1, to: ["owner@example.com"] };
+    if (route === "preview") return { note: "Connect Supabase to build the real email.", html: "" };
+    return route === "me" ? demoMe() : {};
+  }
+
+  /** Fetches the latest after something changed at Stripe or in the billing function. */
+  async function refreshBilling() {
+    if (!ownerMode() && !demoMode) Object.assign(S, await getStore().loadBilling());
+    try { ME = await billingCall("me"); billingError = ""; } catch (e) { billingError = "Billing is not available. " + e.message; }
+    renderBilling();
+  }
+
+  // ---------------- my apartment ----------------
+  function renderMine() {
+    const el = $("billing-mine");
+    const u = ME && ME.unit;
+    if (!u) {
+      el.innerHTML = ownerMode() ? '<p class="empty-note">This login is not tied to an apartment yet.</p>' : "";
+      return;
+    }
+    const byDue = (a, b) => a.due_date.localeCompare(b.due_date);
+    const unpaid = ME.invoices.filter((i) => i.status === "open" || i.status === "processing").sort(byDue);
+    const paid = ME.invoices.filter((i) => i.status === "paid").sort((a, b) => b.due_date.localeCompare(a.due_date)).slice(0, 12);
+    const owed = unpaid.filter((i) => i.status === "open");
+    const total = owed.reduce((n, i) => n + i.amount_cents, 0);
+    const late = owed.some((i) => invoiceState(i) === "pastdue");
+    const cards = cardRates().enabled;
+    const label = unitLabel(u);
+
+    const row = (i) => {
+      const st = invoiceState(i);
+      const actions = i.status === "processing"
+        ? invoiceBadge(i)
+        : '<button type="button" class="btn btn-primary" data-bill="bank" data-inv="' + i.id + '">Pay by bank</button>' +
+          (cards ? '<button type="button" class="btn" data-bill="card" data-inv="' + i.id + '">Pay by card, ' +
+            esc(fmtCents(cardTotal(i.amount_cents))) + "</button>" : "");
+      return '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(i.description) + "</div>" +
+        '<div class="bill-when' + (st === "pastdue" ? " is-late" : "") + '">Invoice ' + esc(i.number) + ", " +
+        (st === "pastdue" ? "past due since " : "due ") + esc(fmtDate(i.due_date)) + "</div></div>" +
+        '<div class="bill-amt">' + esc(fmtCents(i.amount_cents)) + "</div>" +
+        '<div class="bill-actions">' + actions + "</div></li>";
+    };
+    const paidRow = (i) => {
+      const p = ME.payments.find((x) => x.invoice_id === i.id && x.status === "succeeded");
+      return '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(i.description) + "</div>" +
+        '<div class="bill-when">Invoice ' + esc(i.number) + ", paid " + esc(fmtDate(i.paid_on || i.due_date)) +
+        (p ? ", " + METHOD_LABEL[p.method] : "") + "</div></div>" +
+        '<div class="bill-amt">' + esc(fmtCents(i.amount_cents)) + "</div></li>";
+    };
+
+    el.innerHTML = '<section class="bill-panel tone-blue" aria-label="' + esc(label) + '">' +
+      '<div class="bill-head"><div><h2>' + esc(label) + "</h2>" +
+        (label !== u.name ? '<div class="sub">' + esc(u.name) + "</div>" : "") + "</div>" +
+        '<div class="bill-balance' + (late ? " is-late" : "") + '"><div class="num">' + esc(fmtCents(total)) + "</div>" +
+        '<div class="lbl">' + (late ? "Past due" : total ? "Due" : "Nothing due") + "</div></div></div>" +
+      (unpaid.length ? '<ul class="bill-list">' + unpaid.map(row).join("") + "</ul>" : "") +
+      '<div class="bill-auto">' + (u.bank
+        ? '<label class="switch-row"><input type="checkbox" id="bill-autopay"' + (u.autopay ? " checked" : "") + ">" +
+          "<span><b>Autopay</b><br><span class=\"muted\">" + esc(u.bank) + ", on each due date</span></span></label>" +
+          '<button type="button" class="btn" data-bill="forget">Remove bank</button>'
+        : '<button type="button" class="btn btn-primary" data-bill="setup">Set up autopay</button>') + "</div>" +
+      (paid.length ? '<h3 class="bill-sub">Paid</h3><ul class="bill-list">' + paid.map(paidRow).join("") + "</ul>" : "") +
+      "</section>";
+  }
+
+  // Stripe's pages collect the bank or card, then send the person back here.
+  async function leaveForStripe(route, body) {
+    const r = await billingCall(route, body);
+    if (r.url) { location.href = r.url; return true; }
+    return false;
+  }
+  $("billing-mine").addEventListener("click", async (e) => {
+    const b = e.target.closest("[data-bill]");
+    if (!b || !ME || !ME.unit) return;
+    const what = b.dataset.bill;
+    const inv = ME.invoices.find((i) => i.id === b.dataset.inv);
+    b.disabled = true;
+    try {
+      if (what === "setup") {
+        if (!(await leaveForStripe("setup", {}))) { await refreshBilling(); toast("Bank linked. Autopay is on."); }
+      } else if (what === "forget") {
+        if (confirm("Remove " + ME.unit.bank + "? Autopay turns off.")) { await billingCall("forget", {}); await refreshBilling(); toast("Bank removed."); }
+      } else if (what === "card" && inv) {
+        const total = cardTotal(inv.amount_cents);
+        const ok = confirm("Pay " + fmtCents(total) + " by card? That is " + fmtCents(inv.amount_cents) + " plus a card fee of " +
+          fmtCents(total - inv.amount_cents) + ". Paying by bank has no fee.");
+        if (ok && !(await leaveForStripe("pay", { invoices: [inv.id], method: "card" }))) { await refreshBilling(); toast("Paid."); }
+      } else if (what === "bank" && inv) {
+        const ok = !ME.unit.bank || confirm("Take " + fmtCents(inv.amount_cents) + " from " + ME.unit.bank + "?");
+        if (ok && !(await leaveForStripe("pay", { invoices: [inv.id], method: "bank" }))) {
+          await refreshBilling();
+          toast("Payment started. It shows as processing until the bank completes it.");
+        }
+      }
+    } catch (err) { billFail(err); }
+    b.disabled = false;
+  });
+  $("billing-mine").addEventListener("change", async (e) => {
+    if (e.target.id !== "bill-autopay") return;
+    try {
+      await billingCall("autopay", { on: e.target.checked });
+      await refreshBilling();
+      toast(e.target.checked ? "Autopay is on." : "Autopay is off.");
+    } catch (err) { fail(err); await refreshBilling(); }
+  });
+
+  // The person is back from Stripe. The address says which page they were on.
+  function stripeReturn() {
+    const q = new URLSearchParams(location.search);
+    const kind = q.has("paid") ? "paid" : q.has("linked") ? "linked" : null;
+    if (!kind) return null;
+    const session = q.get(kind);
+    try { history.replaceState(null, "", location.pathname + "#mine"); } catch (e) { /* file:// in some browsers */ }
+    return { kind, session };
+  }
+  async function finishReturn(back) {
+    if (!back) return;
+    // Only an owner's own actions go to Stripe, so that is the view to land on.
+    if (canSwitch()) setOwnerView(true); else showView("billing");
+    try {
+      const r = await billingCall("confirm", { session: back.session });
+      await refreshBilling();
+      toast(back.kind === "paid" ? "Payment received. A bank payment shows as processing until the bank completes it."
+        : r.pending ? "Your bank will show a small deposit in 1 to 2 days. Stripe will email a link to confirm it."
+        : "Bank linked. Autopay is on.");
+    } catch (err) { billFail(err); }
+  }
+
+  // ---------------- the board's view ----------------
+  function renderBillingStats() {
+    const sum = (list) => list.reduce((n, i) => n + i.amount_cents, 0);
+    const late = S.invoices.filter((i) => invoiceState(i) === "pastdue");
+    const due = S.invoices.filter((i) => invoiceState(i) === "open");
+    const moving = S.invoices.filter((i) => i.status === "processing");
+    const year = todayStr().slice(0, 4);
+    const paid = S.invoices.filter((i) => i.status === "paid" && String(i.paid_on || "").slice(0, 4) === year);
+    const tile = (cls, list, lbl) => '<div class="stat ' + cls + '"><div class="num">' + esc(fmtCents(sum(list))) +
+      '</div><div class="lbl">' + lbl + "</div></div>";
+    $("billing-stats").innerHTML = tile("stat-red", late, "Past due") + tile("stat-amber", due, "Due") +
+      tile("stat-blue", moving, "Processing") + tile("stat-green", paid, "Paid in " + year);
+  }
+
+  function renderUnits() {
+    const monthly = new Set(S.plans.filter((p) => p.active !== false && p.frequency === "monthly" && planNextDue(p)).map((p) => p.id));
+    $("unit-tbody").innerHTML = sortedUnits().map((u) => {
+      const each = S.planAmounts.filter((a) => a.unit_id === u.id && monthly.has(a.plan_id)).reduce((n, a) => n + a.amount_cents, 0);
+      const owed = S.invoices.filter((i) => i.unit_id === u.id && i.status === "open");
+      const late = owed.some((i) => invoiceState(i) === "pastdue");
+      const balance = owed.reduce((n, i) => n + i.amount_cents, 0);
+      const label = unitLabel(u);
+      const logins = peopleOfUnit(u.id).filter((m) => m.email).length;
+      return '<tr class="' + (late ? "row-overdue" : "row-plain") + '" data-unit="' + u.id + '">' +
+        '<td><div class="t-title">' + esc(label) + "</div>" +
+          (label !== u.name ? '<div class="t-desc">' + esc(u.name) + "</div>" : "") +
+          (logins ? "" : '<div class="t-desc">Nobody can sign in for it yet</div>') + "</td>" +
+        '<td class="t-num">' + (each ? esc(fmtCents(each)) : "") + "</td>" +
+        '<td class="t-num' + (late ? " due-overdue" : "") + '">' +
+          (late ? '<span class="visually-hidden">Past due </span>' : "") + esc(fmtCents(balance)) + "</td>" +
+        "<td>" + (u.pm_id ? (u.autopay ? esc(u.pm_label || "On") : "Off, " + esc(u.pm_label || "bank linked")) : "Off") + "</td></tr>";
+    }).join("");
+  }
+
+  function renderInvoices() {
+    const f = $("invoice-filter").value;
+    let rows = S.invoices.filter((i) =>
+      f === "all" ? true : f === "unpaid" ? (i.status === "open" || i.status === "processing") : i.status === f);
+    rows.sort((a, b) => f === "unpaid" ? a.due_date.localeCompare(b.due_date) || a.number - b.number
+      : b.due_date.localeCompare(a.due_date) || b.number - a.number);
+    $("invoice-tbody").innerHTML = rows.map((i) => {
+      const u = unitById(i.unit_id);
+      const st = invoiceState(i);
+      return '<tr class="' + (st === "pastdue" ? "row-overdue" : "row-plain") + '" data-invoice="' + i.id + '">' +
+        '<td><div class="t-title">' + esc(i.description) + '</div><div class="t-desc">Invoice ' + esc(i.number) + "</div></td>" +
+        "<td>" + esc(u ? unitLabel(u) : "") + "</td>" +
+        '<td class="t-date' + (st === "pastdue" ? " due-overdue" : "") + '" title="' + esc(fmtDate(i.due_date)) + '">' + esc(shortDate(i.due_date)) + "</td>" +
+        '<td class="t-num">' + esc(fmtCents(i.amount_cents)) + "</td>" +
+        "<td>" + invoiceBadge(i) + (i.status === "open" && !i.emailed_at ? '<div class="t-desc">Not emailed</div>' : "") + "</td></tr>";
+    }).join("");
+    $("invoice-empty").hidden = rows.length > 0;
+  }
+  $("invoice-filter").addEventListener("input", renderInvoices);
+
+  function renderPlans() {
+    $("plan-grid").innerHTML = S.plans.map((p) => {
+      const next = p.active === false ? null : planNextDue(p);
+      const total = S.planAmounts.filter((a) => a.plan_id === p.id).reduce((n, a) => n + a.amount_cents, 0);
+      return '<button type="button" class="info-card tone-' + (next ? "green" : "slate") + '" data-plan="' + p.id + '">' +
+        "<h3>" + esc(p.name) + "</h3>" +
+        '<div class="sub">' + (next ? PLAN_LABEL[p.frequency] + ", next due " + esc(fmtDate(next)) : p.active === false ? "Paused" : "Ended") + "</div>" +
+        '<div class="contact-line">' + esc(fmtCents(total)) + " each time</div>" +
+        (p.increase_percent != null && p.next_increase_on
+          ? '<div class="contact-line">' + esc(Number(p.increase_percent)) + "% increase on " + esc(fmtDate(p.next_increase_on)) + "</div>" : "") +
+        "</button>";
+    }).join("") || '<p class="none">No repeating charges yet.</p>';
+  }
+
+  // The banking holder is whoever holds the role the chosen responsibility
+  // points at. The database works that out for real. This is for showing it.
+  function managerMember() {
+    const t = S.billing && S.tasks.find((x) => x.id === S.billing.manager_task_id);
+    const r = t && roleById(t.role_id);
+    const m = r && memberById(r.member_id);
+    return m && onBoard(m) ? m : null;
+  }
+  function renderBillingSettings() {
+    const s = S.billing || {};
+    $("bf-on").checked = !!s.enabled;
+    $("bf-off").checked = !s.enabled;
+    $("bf-cards").checked = s.cards_enabled !== false;
+    const tasks = S.tasks.filter((t) => isActive(t) || t.id === s.manager_task_id)
+      .sort((a, b) => a.title.localeCompare(b.title))
+      .map((t) => ({ id: t.id, name: t.title + ", " + (firstName(t) || "nobody") }));
+    fillSelect($("bf-manager"), tasks, s.manager_task_id || "", "Nobody");
+    const m = managerMember();
+    $("bf-manager-line").textContent = m
+      ? m.name + " can change billing. Every board member is emailed if that changes."
+      : "Nobody holds it, so billing cannot be changed.";
+    lockForm("billing-form", !isManager());
+  }
+
+  /** Everything in a form becomes read only for someone who cannot change billing. */
+  function lockForm(formId, locked) {
+    $(formId).querySelectorAll("input, select, textarea").forEach((el) => { el.disabled = locked; });
+  }
+
+  function renderBilling() {
+    renderUserMenu();
+    document.querySelectorAll('.tab[data-tab="billing"]').forEach((t) => { t.hidden = !billingAvailable; });
+    if (!billingAvailable) return;
+    document.body.classList.toggle("is-manager", isManager());
+    const mine = ownerView();
+    document.body.classList.toggle("owner-mode", mine);
+    const missing = !ownerMode() && !S.billing ? "The billing tables are missing. Apply the migrations. See the README." : "";
+    $("billing-note").textContent = billingError || missing;
+    $("billing-note").hidden = !(billingError || missing);
+    // The board's view and an owner's view are never on screen together.
+    $("billing-mine").hidden = !mine;
+    if (mine) renderMine();
+    $("billing-board").hidden = mine || !S.billing;
+    if (mine || !S.billing) return;
+    renderBillingStats();
+    renderUnits();
+    renderInvoices();
+    renderPlans();
+    renderBillingSettings();
+  }
+
+  $("billing-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const row = { enabled: $("bf-on").checked, cards_enabled: $("bf-cards").checked, manager_task_id: $("bf-manager").value || null };
+    if (row.enabled && !S.billing.enabled &&
+        !confirm("Turn billing on? Invoices are emailed, and apartments on autopay are debited on each due date.")) return;
+    if (row.manager_task_id !== (S.billing.manager_task_id || null) &&
+        !confirm("Change who manages billing? Every board member is emailed.")) return;
+    try {
+      const patch = await getStore().update("billing", 1, row);
+      Object.assign(S.billing, patch || row);
+      toast("Saved.");
+      await refreshBilling();
+    } catch (err) { billFail(err); }
+  });
+
+  $("bf-preview").addEventListener("click", async () => {
+    const body = $("sf-preview-body"), frame = $("sf-preview-frame");
+    frame.hidden = true;
+    $("preview-modal-title").textContent = "Email preview";
+    body.innerHTML = '<p class="muted">Working.</p>';
+    openModal("preview-modal");
+    try {
+      const d = await billingCall("preview");
+      body.innerHTML = (d.note ? '<p class="muted">' + esc(d.note) + "</p>" : "") +
+        (d.html ? "<p><b>To:</b> " + esc(d.to || "nobody") + "<br><b>Subject:</b> " + esc(d.subject || "") + "</p>" : "");
+      frame.srcdoc = d.html || "";
+      frame.hidden = !d.html;
+    } catch (err) {
+      body.innerHTML = '<p class="muted">Could not build the preview. ' + esc(err.message) + "</p>";
+    }
+  });
+
+  // ---------------- apartment modal ----------------
+  function openUnitModal(u) {
+    $("unit-modal-title").textContent = unitLabel(u);
+    $("uf-id").value = u.id;
+    $("uf-name").value = u.name;
+    $("uf-apartment").value = apartment(u.apartment);
+    const people = S.members.slice().sort((a, b) => a.name.localeCompare(b.name));
+    $("uf-people").innerHTML = people.map((m) => {
+      const other = m.billing_unit_id && m.billing_unit_id !== u.id ? unitById(m.billing_unit_id) : null;
+      return '<label class="checkbox-row check-field"><input type="checkbox" value="' + m.id + '"' +
+        (m.billing_unit_id === u.id ? " checked" : "") + "><span>" + esc(m.name) +
+        '<span class="muted">, ' + esc(m.email || "no email") + (other ? ", now " + esc(unitLabel(other)) : "") + "</span></span></label>";
+    }).join("");
+    $("uf-new-name").value = "";
+    $("uf-new-email").value = "";
+    $("uf-bank").textContent = u.pm_id
+      ? (u.autopay ? "Autopay from " : "Autopay is off. Linked to ") + (u.pm_label || "a bank account") + "."
+      : "No bank account linked.";
+    lockForm("unit-form", !isManager());
+    openModal("unit-modal");
+    if (isManager()) $("uf-name").focus();
+  }
+
+  $("unit-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const u = unitById($("uf-id").value);
+    if (!u || !isManager()) return;
+    const row = { name: $("uf-name").value.trim(), apartment: apartment($("uf-apartment").value) || null };
+    const newName = $("uf-new-name").value.trim(), newEmail = $("uf-new-email").value.trim();
+    try {
+      if (newName && !newEmail) throw invalid("An owner signs in with their email, so enter one.", $("uf-new-email"));
+      if (newEmail && !newName) throw invalid("Enter the person's name.", $("uf-new-name"));
+      Object.assign(u, (await getStore().update("units", u.id, row)) || row);
+      if (newEmail) {
+        // Someone already on the Board tab with that email is tied to the
+        // apartment. Otherwise they are added as a resident.
+        const known = S.members.find((m) => emailKey(m) === newEmail.toLowerCase());
+        if (known) {
+          await getStore().update("members", known.id, { billing_unit_id: u.id });
+          known.billing_unit_id = u.id;
+          const box = $("uf-people").querySelector('input[value="' + known.id + '"]');
+          if (box) box.checked = true;
+        } else {
+          S.members.push(await getStore().insert("members", { name: newName, email: newEmail,
+            apartment: row.apartment, on_board: false, billing_unit_id: u.id }));
+          await hashEmails();
+        }
+      }
+      for (const box of $("uf-people").querySelectorAll("input[type=checkbox]")) {
+        const m = memberById(box.value);
+        const want = box.checked ? u.id : (m.billing_unit_id === u.id ? null : m.billing_unit_id || null);
+        if ((m.billing_unit_id || null) === want) continue;
+        await getStore().update("members", m.id, { billing_unit_id: want });
+        m.billing_unit_id = want;
+      }
+      closeModal("unit-modal");
+      toast("Saved.");
+      renderMembers();
+      await refreshBilling();
+    } catch (err) { billFail(err); }
+  });
+
+  // Rows of one amount per apartment, used by a new invoice and by a
+  // repeating charge.
+  function amountRows(containerId, valueOf) {
+    $(containerId).innerHTML = sortedUnits().map((u) => {
+      const label = unitLabel(u);
+      return '<label class="amount-row"><span>' + esc(label) +
+        (label !== u.name ? '<span class="muted">, ' + esc(u.name) + "</span>" : "") + "</span>" +
+        '<input class="input" inputmode="decimal" placeholder="0.00" data-unit-amount="' + u.id + '" value="' +
+        esc(centsInput(valueOf(u))) + '"></label>';
+    }).join("");
+  }
+  /** { unitId: cents } from those rows. Throws on anything that is not an amount. */
+  function readAmounts(containerId) {
+    const out = {};
+    for (const el of $(containerId).querySelectorAll("[data-unit-amount]")) {
+      const c = toCents(el.value);
+      if (c === null) continue;
+      if (!(c > 0)) throw invalid("Enter an amount such as 415.70.", el);
+      out[el.dataset.unitAmount] = c;
+    }
+    return out;
+  }
+
+  // ---------------- invoice modal ----------------
+  function paymentsOf(invoiceId) {
+    return S.payments.filter((p) => p.invoice_id === invoiceId)
+      .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  }
+  function openInvoiceModal(inv) {
+    const editable = isManager() && (!inv || inv.status === "open");
+    const u = inv && unitById(inv.unit_id);
+    $("invoice-modal-title").textContent = inv ? "Invoice " + inv.number : "Add invoice";
+    $("if-id").value = inv ? inv.id : "";
+    $("if-summary").hidden = !inv;
+    $("if-summary").innerHTML = inv ? esc(u ? unitLabel(u) + (unitLabel(u) !== u.name ? ", " + u.name : "") : "") + " " + invoiceBadge(inv) +
+      (inv.status === "open" && !inv.emailed_at ? ' <span class="muted">Not emailed</span>' : "") : "";
+    $("if-description").value = inv ? inv.description : "";
+    $("if-due").value = inv ? inv.due_date : "";
+    $("if-amount").value = inv ? centsInput(inv.amount_cents) : "";
+    $("if-amount-field").hidden = !inv;
+    $("if-amount").required = !!inv;
+    $("if-units-field").hidden = !!inv;
+    if (!inv) amountRows("if-units", () => null);
+    const pays = inv ? paymentsOf(inv.id) : [];
+    $("if-payments").innerHTML = pays.length ? '<h3 class="bill-sub">Payments</h3><ul class="bill-list">' + pays.map((p) =>
+      '<li class="bill-row"><div class="bill-what"><div class="t-title">' + PAYMENT_LABEL[p.status] + ", " + METHOD_LABEL[p.method] + "</div>" +
+      '<div class="bill-when' + (p.status === "failed" || p.status === "disputed" ? " is-late" : "") + '">' +
+      esc(fmtDate(ymd(new Date(p.settled_at || p.created_at)))) +
+      (p.fee_cents ? ", card fee " + esc(fmtCents(p.fee_cents)) : "") +
+      (p.note ? ", " + esc(p.note) : "") + (p.failure ? ". " + esc(p.failure) : "") + "</div></div>" +
+      '<div class="bill-amt">' + esc(fmtCents(p.amount_cents)) + "</div></li>").join("") + "</ul>" : "";
+    const open = !!inv && inv.status === "open";
+    $("if-record").hidden = !open;
+    $("if-note").value = "";
+    $("if-void").hidden = !open;
+    $("if-send").hidden = !open;
+    $("if-charge").hidden = !(open && u && u.pm_id);
+    $("if-save").hidden = !editable;
+    lockForm("invoice-form", !editable);
+    $("if-note").disabled = !isManager();
+    openModal("invoice-modal");
+    if (editable) $("if-description").focus();
+  }
+  $("btn-new-invoice").addEventListener("click", () => openInvoiceModal(null));
+
+  $("invoice-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!isManager()) return;
+    const id = $("if-id").value;
+    const description = $("if-description").value.trim(), due_date = $("if-due").value;
+    try {
+      if (id) {
+        const inv = S.invoices.find((i) => i.id === id);
+        const cents = toCents($("if-amount").value);
+        if (!(cents > 0)) throw invalid("Enter an amount such as 415.70.", $("if-amount"));
+        const row = { description, due_date, amount_cents: cents };
+        Object.assign(inv, (await getStore().update("invoices", id, row)) || row);
+      } else {
+        const amounts = readAmounts("if-units");
+        if (!Object.keys(amounts).length) throw invalid("Enter an amount for at least one apartment.");
+        for (const [unit_id, amount_cents] of Object.entries(amounts)) {
+          const row = { unit_id, description, due_date, amount_cents, issued_on: todayStr() };
+          const made = await getStore().insert("invoices", row);
+          S.invoices.push(Object.assign({ status: "open", number: nextInvoiceNumber(), plan_id: null, emailed_at: null }, made));
+        }
+      }
+      closeModal("invoice-modal");
+      toast("Saved.");
+      await refreshBilling();
+    } catch (err) { billFail(err); }
+  });
+  // Only demo mode needs this. The database numbers real invoices.
+  function nextInvoiceNumber() { return S.invoices.reduce((n, i) => Math.max(n, Number(i.number) || 0), 1000) + 1; }
+
+  async function invoiceAction(fn, done) {
+    const inv = S.invoices.find((i) => i.id === $("if-id").value);
+    if (!inv || !isManager()) return;
+    try {
+      if ((await fn(inv)) === false) return;
+      closeModal("invoice-modal");
+      toast(done);
+      await refreshBilling();
+    } catch (err) { billFail(err); }
+  }
+  $("if-void").addEventListener("click", () => invoiceAction(async (inv) => {
+    if (!confirm("Void invoice " + inv.number + "? It will no longer be owed.")) return false;
+    Object.assign(inv, (await getStore().update("invoices", inv.id, { status: "void" })) || { status: "void" });
+  }, "Voided."));
+  $("if-mark-paid").addEventListener("click", () => invoiceAction(async (inv) => {
+    const note = $("if-note").value.trim();
+    if (!note) throw invalid("Say how it was paid, such as Check 1042.", $("if-note"));
+    const now = new Date().toISOString();
+    S.payments.push(await getStore().insert("payments", { invoice_id: inv.id, unit_id: inv.unit_id,
+      amount_cents: inv.amount_cents, method: "manual", status: "succeeded", note, settled_at: now, created_at: now }));
+    const patch = { status: "paid", paid_on: todayStr() };
+    Object.assign(inv, (await getStore().update("invoices", inv.id, patch)) || patch);
+  }, "Recorded."));
+  $("if-note").addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); $("if-mark-paid").click(); }
+  });
+  $("if-send").addEventListener("click", () => invoiceAction(async (inv) => {
+    const r = await billingCall("send", { invoice: inv.id });
+    if (!r.sent) throw new Error("The email could not be sent.");
+    inv.emailed_at = new Date().toISOString();
+  }, "Emailed."));
+  $("if-charge").addEventListener("click", () => invoiceAction(async (inv) => {
+    const u = unitById(inv.unit_id);
+    if (!confirm("Take " + fmtCents(inv.amount_cents) + " from " + (u.pm_label || "the linked bank account") + " now?")) return false;
+    await billingCall("charge", { invoice: inv.id });
+  }, "Payment started."));
+
+  // ---------------- repeating charge modal ----------------
+  function openPlanModal(p) {
+    $("plan-modal-title").textContent = p ? p.name : "Add repeating charge";
+    $("pf-id").value = p ? p.id : "";
+    $("pf-name").value = p ? p.name : "";
+    $("pf-frequency").value = p ? p.frequency : "monthly";
+    $("pf-first").value = p ? p.first_due : "";
+    $("pf-lead").value = p ? p.issue_days_before : 10;
+    $("pf-ends").value = p ? (p.ends_on || "") : "";
+    $("pf-percent").value = p && p.increase_percent != null ? Number(p.increase_percent) : "";
+    $("pf-increase").value = p ? (p.next_increase_on || "") : "";
+    $("pf-active").checked = p ? p.active !== false : true;
+    amountRows("pf-units", (u) => {
+      const a = p && S.planAmounts.find((x) => x.plan_id === p.id && x.unit_id === u.id);
+      return a ? a.amount_cents : null;
+    });
+    $("pf-delete").hidden = !p;
+    lockForm("plan-form", !isManager());
+    openModal("plan-modal");
+    if (isManager()) $("pf-name").focus();
+  }
+  $("btn-new-plan").addEventListener("click", () => openPlanModal(null));
+
+  $("plan-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (!isManager()) return;
+    const id = $("pf-id").value;
+    try {
+      const pct = $("pf-percent").value.trim();
+      const percent = pct === "" ? null : Number(pct);
+      if (percent !== null && !(percent >= 0 && percent <= 100)) throw invalid("Enter the increase as a percent, such as 2.2.", $("pf-percent"));
+      if ((percent !== null) !== !!$("pf-increase").value) {
+        throw invalid("A yearly increase needs both a percent and a date.", $(percent !== null ? "pf-increase" : "pf-percent"));
+      }
+      const amounts = readAmounts("pf-units");
+      const row = {
+        name: $("pf-name").value.trim(), frequency: $("pf-frequency").value, first_due: $("pf-first").value,
+        issue_days_before: Math.max(0, Math.min(60, Number($("pf-lead").value) || 0)),
+        ends_on: $("pf-ends").value || null, increase_percent: percent,
+        next_increase_on: $("pf-increase").value || null, active: $("pf-active").checked,
+      };
+      let plan = id && S.plans.find((x) => x.id === id);
+      if (plan) Object.assign(plan, (await getStore().update("plans", id, row)) || row);
+      else { plan = await getStore().insert("plans", row); S.plans.push(plan); }
+      for (const u of S.units) {
+        const have = S.planAmounts.find((a) => a.plan_id === plan.id && a.unit_id === u.id);
+        const want = amounts[u.id];
+        if (have && want == null) {
+          await getStore().remove("planAmounts", have.id);
+          S.planAmounts = S.planAmounts.filter((a) => a.id !== have.id);
+        } else if (have && have.amount_cents !== want) {
+          await getStore().update("planAmounts", have.id, { amount_cents: want });
+          have.amount_cents = want;
+        } else if (!have && want != null) {
+          S.planAmounts.push(await getStore().insert("planAmounts", { plan_id: plan.id, unit_id: u.id, amount_cents: want }));
+        }
+      }
+      closeModal("plan-modal");
+      toast("Saved.");
+      renderBilling();
+    } catch (err) { billFail(err); }
+  });
+
+  $("pf-delete").addEventListener("click", async () => {
+    const id = $("pf-id").value;
+    if (!id || !isManager() || !confirm("Delete this repeating charge? Invoices already made stay.")) return;
+    try {
+      await getStore().remove("plans", id);
+      S.plans = S.plans.filter((p) => p.id !== id);
+      S.planAmounts = S.planAmounts.filter((a) => a.plan_id !== id);
+      S.invoices.forEach((i) => { if (i.plan_id === id) i.plan_id = null; });
+      closeModal("plan-modal");
+      toast("Deleted.");
+      renderBilling();
+    } catch (err) { billFail(err); }
+  });
+
+  // ------------------------------------------------------------------
   // Reminder settings
   // ------------------------------------------------------------------
   const DEFAULT_SETTINGS = {
@@ -2031,11 +2856,12 @@
     callReminderFunction("force");
   });
 
-  const VIEWS = ["dashboard", "tasks", "vendors", "accounts", "board", "fixtures", "schedules", "notifications"];
+  const VIEWS = ["dashboard", "tasks", "vendors", "accounts", "billing", "board", "fixtures", "schedules", "notifications"];
 
   // The tabs appear twice, once in the top bar and once in the mobile
   // sidebar, so both copies are kept in step.
   function showView(name) {
+    currentView = name;
     document.querySelectorAll(".tab").forEach((t) => {
       const on = t.dataset.tab === name;
       t.classList.toggle("active", on);
@@ -2044,7 +2870,8 @@
     });
     VIEWS.forEach((v) => { $("view-" + v).hidden = v !== name; });
     // Keep the address in step so a tab can be linked to and reloaded.
-    try { history.replaceState(null, "", "#" + name); } catch (e) { /* file:// in some browsers */ }
+    const tag = name === "billing" && ownerView() ? "mine" : name;
+    try { history.replaceState(null, "", "#" + tag); } catch (e) { /* file:// in some browsers */ }
   }
 
   // Links into the site, used by the monthly email. "#vendors" opens a tab,
@@ -2057,10 +2884,15 @@
     role: ["board", (id) => roleById(id), (x) => openRoleModal(x)],
     fixture: ["fixtures", (id) => S.fixtures.find((y) => y.id === id), (x) => openFixtureModal(x)],
     schedule: ["schedules", (id) => S.schedules.find((y) => y.id === id), (x) => openScheduleModal(x)],
+    invoice: ["billing", (id) => S.invoices.find((y) => y.id === id), (x) => openInvoiceModal(x)],
   };
   function route() {
     const [kind, id] = decodeURIComponent(location.hash.replace(/^#/, "")).split("/");
     if (!kind) return;
+    // "#mine" is a person's own apartment: the owner's view for a board
+    // member who has one, and the only page there is for an owner.
+    if (kind === "mine") { if (canSwitch()) setOwnerView(true); else showView("billing"); return; }
+    if (viewAs === "owner") { viewAs = "board"; renderBilling(); }
     if (VIEWS.includes(kind)) { showView(kind); return; }
     const r = ROUTES[kind];
     if (!r) return;
@@ -2078,6 +2910,8 @@
     }));
 
   // ---------------- mobile sidebar ----------------
+  // Matches the breakpoint in style.css below which the tabs move into the menu.
+  const MENU_BELOW = 1280;
   let sidebarTimer = null;
   function openSidebar() {
     clearTimeout(sidebarTimer);   // a close still animating must not hide it again
@@ -2102,7 +2936,7 @@
   document.querySelectorAll(".brand-home").forEach((a) =>
     a.addEventListener("click", (e) => {
       e.preventDefault();
-      showView("dashboard");
+      showView(ownerView() ? "billing" : "dashboard");
       closeSidebar();
       window.scrollTo(0, 0);
     }));
@@ -2110,7 +2944,7 @@
   $("menu-close").addEventListener("click", () => { closeSidebar(); $("menu-open").focus(); });
   $("sidebar-backdrop").addEventListener("click", () => { closeSidebar(); $("menu-open").focus(); });
   // Keep the sidebar from being left open and hidden when rotating to a wide screen.
-  window.addEventListener("resize", () => { if (window.innerWidth > 1280) closeSidebar(); });
+  window.addEventListener("resize", () => { if (window.innerWidth > MENU_BELOW) closeSidebar(); });
 
   document.body.addEventListener("click", (e) => {
     const doneBtn = e.target.closest("[data-done]");
@@ -2135,6 +2969,12 @@
     if (rc) { const r = roleById(rc.dataset.role); if (r) openRoleModal(r); return; }
     const mc = e.target.closest("[data-member]");
     if (mc) { const m = memberById(mc.dataset.member); if (m) openMemberModal(m); return; }
+    const uc = e.target.closest("[data-unit]");
+    if (uc) { const u = unitById(uc.dataset.unit); if (u) openUnitModal(u); return; }
+    const ic = e.target.closest("[data-invoice]");
+    if (ic) { const i = S.invoices.find((y) => y.id === ic.dataset.invoice); if (i) openInvoiceModal(i); return; }
+    const pc = e.target.closest("[data-plan]");
+    if (pc) { const p = S.plans.find((y) => y.id === pc.dataset.plan); if (p) openPlanModal(p); return; }
   });
 
   $("btn-new-task").addEventListener("click", () => openTaskModal(null));
@@ -2166,7 +3006,23 @@
   // ------------------------------------------------------------------
   async function start() {
     $("demo-banner").hidden = !demoMode;
+    const back = stripeReturn();
     try {
+      // The billing function says who this is. An owner who is not on the
+      // board gets their apartment's billing and none of the board's data,
+      // which the proxy would refuse them anyway.
+      if (billingAvailable && !demoMode) {
+        try { ME = await billingCall("me"); }
+        catch (e) { billingError = "Billing is not available. " + e.message; }
+        if (ownerMode()) {
+          document.body.classList.add("owner-mode");
+          await hashEmails();
+          renderBilling();
+          showView("billing");
+          await finishReturn(back);
+          return;
+        }
+      }
       S = await getStore().load();
       S.accounts = S.accounts || [];
       S.roles = S.roles || [];
@@ -2178,10 +3034,17 @@
       S.slotPeople = S.slotPeople || [];
       S.secrets = S.secrets || [];
       S.fixtures = S.fixtures || [];
+      ["units", "plans", "planAmounts", "invoices", "payments"].forEach((k) => { S[k] = S[k] || []; });
+      S.billing = S.billing || null;
+      if (demoMode) {
+        ME = demoMe();
+        if (ownerMode()) document.body.classList.add("owner-mode");
+      }
       await hashEmails();
       renderFilterOptions();
       renderAll();
-      route();
+      if (ownerMode()) showView("billing"); else route();
+      await finishReturn(back);
     } catch (e) {
       fail(e);
       renderSettings();
@@ -2196,6 +3059,9 @@
     // Signing out ends the Cloudflare Access session, so the link only
     // shows where Access is in front of the site.
     document.querySelectorAll(".signout").forEach((a) => { a.hidden = !CFG.USE_PROXY; });
+    // Drawn before anything loads, so Sign out is there even when the load
+    // is refused, which is when someone needs it to switch logins.
+    renderUserMenu();
     $("brand-name").textContent = name;
     $("sidebar-brand").textContent = name;
     document.title = name;

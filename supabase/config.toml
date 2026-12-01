@@ -33,3 +33,10 @@ enabled = true
 # The daily pg_cron job calls this with the anon key as a Bearer token,
 # which satisfies JWT verification.
 verify_jwt = true
+
+# Stripe calls this function's webhook and cannot send a Supabase JWT, so the
+# gateway check is off. The function checks Stripe's signature on the webhook
+# and the service key on everything the site calls.
+[functions.billing]
+enabled = true
+verify_jwt = false
