@@ -73,7 +73,9 @@ sample data and nothing is saved.
   button next to it is pressed. Passwords only appear once logins are on
   (see Logins), because until then the database is open to anyone with the
   site address.
-* **Billing.** What every apartment owes. Repeating charges, such as the
+* **Billing.** What every apartment owes, with four counters on top and
+  the rest on its own tabs: Apartments, Invoices, Repeating charges and
+  Settings. Repeating charges, such as the
   monthly common charges, become invoices on their own. Each has an amount
   per apartment, a first due date, how many days ahead the invoice goes
   out, and an optional yearly increase. One time invoices are added by
@@ -355,9 +357,10 @@ Do this in Stripe's test mode first, then go live.
    due January 10, 2027, with a 2.2% increase on February 1 each year. If
    the GitHub integration from step 1b applies migrations, the site refuses
    everyone but `ADMIN_EMAILS` for the minute between the two.
-3. On the Billing tab, under Billing, choose the responsibility whose
+3. On the Billing tab, under Settings, choose the responsibility whose
    holder manages billing, and save.
-4. On the Billing tab, open each apartment and check its number. Tick who
+4. On the Billing tab, under Apartments, open each apartment and check its
+   number. Tick who
    can sign in and pay for it. For an owner who is not on the Board tab
    yet, enter their name and email under Add a person, which adds them as a
    resident.
@@ -399,7 +402,7 @@ Do this in Stripe's test mode first, then go live.
    schedules the hourly billing run as well.
 10. Try it. Add a one time invoice for your own apartment, press Set up
     autopay and pick Stripe's test bank, then pay another invoice with the
-    test card 4242 4242 4242 4242. Press Preview under Billing to see the
+    test card 4242 4242 4242 4242. Press Preview under Settings to see the
     invoice email. To run the hourly job by hand:
 
     ```sh
@@ -424,7 +427,7 @@ To go live:
    secret with the two `supabase secrets set` commands above.
 3. Ask each owner to sign in and press Set up autopay.
 4. Stop the recurring payments in Bill.com before the first due date here.
-5. On the Billing tab, set Billing to On.
+5. On the Billing tab, under Settings, set Billing to On.
 
 How billing behaves:
 

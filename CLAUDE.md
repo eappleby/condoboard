@@ -272,8 +272,15 @@ retries without asking. One debit covers everything an apartment has due,
 since Stripe's bank fee is capped per payment.
 
 **The site.** `renderBilling()` draws one of two views, never both. The
-board's view is the counters, the Apartments and Invoices tables, the
-repeating charge cards and the Billing settings block. The owner's view is
+board's view is the counters and, under them, four tabs: Apartments,
+Invoices, Repeating charges and Settings. Evan asked for the tabs on
+2026-12-01, because one long page was hard to manage. `setBillTab()` shows
+one panel, `BILL_TABS` names them, and the address carries the tab as
+`#billing/invoices`, with plain `#billing` for Apartments. They are a
+`tablist`: the arrow keys, Home and End move between them, and only the
+tab in use is a Tab stop. They use `.subtab`, not `.tab`, which
+`showView()` owns. Put a new billing section on a tab of its own, not under
+another one. The owner's view is
 `renderMine()`, the signed in person's own apartment from `ME`. An owner
 who is not on the board only ever gets the second. A board member tied to
 an apartment gets Board member and Apartment owner in the account menu,
@@ -443,7 +450,8 @@ and `showView()` keeps both copies in sync by `data-tab`. `showView()` also
 writes the tab to the address as `#name`, and `route()` reads it on load and
 on `hashchange`: `#tasks` opens a tab, and `#task/<id>` (also vendor,
 account, member, role, fixture, schedule) opens the tab with that record's
-dialog on top, including `#invoice/<id>`. `ROUTES` maps each kind. The emails' links depend on this, so
+dialog on top, including `#invoice/<id>`. `ROUTES` maps each kind.
+`#billing/<tab>` opens a tab inside Billing. The emails' links depend on this, so
 keep the names stable. The logo and name in both places are a `.brand-home`
 link back to the dashboard. Escape closes a dialog first and only falls
 through to the sidebar when no dialog is open. The sidebar is unhidden
@@ -693,7 +701,8 @@ vacating their roles, the reminder box on a responsibility, the password
 field and its eye button, links add and remove, the Filter button and its
 filters, sorting by each heading in both directions, Escape closing a
 dialog, the Notifications tab, the Billing tab as the banking holder, as
-`?as=board` and as `?as=owner` (add, edit, void and record a payment on an
+`?as=board` and as `?as=owner` (its four tabs by mouse, keyboard and
+address, add, edit, void and record a payment on an
 invoice, a repeating charge and its amounts, who can sign in for an
 apartment and adding a person there, the settings confirmations, the
 account menu by mouse and by keyboard, its switch to the owner's view and

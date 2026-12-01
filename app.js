@@ -2304,6 +2304,35 @@
   }
 
   // ---------------- the board's view ----------------
+  // The counters stay on top, and the rest is split over four tabs so the
+  // page is not one long scroll. The address carries the tab, as
+  // "#billing/invoices", so a reload stays put.
+  const BILL_TABS = ["units", "invoices", "plans", "settings"];
+  let billTab = "units";
+  function setBillTab(name, focus) {
+    billTab = BILL_TABS.includes(name) ? name : "units";
+    BILL_TABS.forEach((t) => {
+      const on = t === billTab;
+      $("bill-tab-" + t).setAttribute("aria-selected", String(on));
+      // Only the tab in use is a Tab stop. The arrow keys reach the others.
+      $("bill-tab-" + t).tabIndex = on ? 0 : -1;
+      $("bill-panel-" + t).hidden = !on;
+    });
+    if (focus) $("bill-tab-" + billTab).focus();
+    if (currentView === "billing") showView("billing");
+  }
+  $("billing-tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-bill-tab]");
+    if (b) setBillTab(b.dataset.billTab);
+  });
+  $("billing-tabs").addEventListener("keydown", (e) => {
+    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const at = BILL_TABS.indexOf(billTab), n = BILL_TABS.length;
+    setBillTab(BILL_TABS[e.key === "Home" ? 0 : e.key === "End" ? n - 1
+      : (at + (e.key === "ArrowRight" ? 1 : -1) + n) % n], true);
+  });
+
   function renderBillingStats() {
     const sum = (list) => list.reduce((n, i) => n + i.amount_cents, 0);
     const late = S.invoices.filter((i) => invoiceState(i) === "pastdue");
@@ -2870,7 +2899,8 @@
     });
     VIEWS.forEach((v) => { $("view-" + v).hidden = v !== name; });
     // Keep the address in step so a tab can be linked to and reloaded.
-    const tag = name === "billing" && ownerView() ? "mine" : name;
+    const tag = name !== "billing" ? name : ownerView() ? "mine"
+      : billTab === "units" ? "billing" : "billing/" + billTab;
     try { history.replaceState(null, "", "#" + tag); } catch (e) { /* file:// in some browsers */ }
   }
 
@@ -2884,7 +2914,7 @@
     role: ["board", (id) => roleById(id), (x) => openRoleModal(x)],
     fixture: ["fixtures", (id) => S.fixtures.find((y) => y.id === id), (x) => openFixtureModal(x)],
     schedule: ["schedules", (id) => S.schedules.find((y) => y.id === id), (x) => openScheduleModal(x)],
-    invoice: ["billing", (id) => S.invoices.find((y) => y.id === id), (x) => openInvoiceModal(x)],
+    invoice: ["billing", (id) => S.invoices.find((y) => y.id === id), (x) => { setBillTab("invoices"); openInvoiceModal(x); }],
   };
   function route() {
     const [kind, id] = decodeURIComponent(location.hash.replace(/^#/, "")).split("/");
@@ -2893,6 +2923,7 @@
     // member who has one, and the only page there is for an owner.
     if (kind === "mine") { if (canSwitch()) setOwnerView(true); else showView("billing"); return; }
     if (viewAs === "owner") { viewAs = "board"; renderBilling(); }
+    if (kind === "billing" && id) setBillTab(id);
     if (VIEWS.includes(kind)) { showView(kind); return; }
     const r = ROUTES[kind];
     if (!r) return;

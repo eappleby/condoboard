@@ -178,7 +178,14 @@
       <div id="billing-board" hidden>
         <div class="stats stats-4" id="billing-stats"></div>
 
-        <h2 class="group-heading tone-blue">Apartments</h2>
+        <div class="subtabs" id="billing-tabs" role="tablist" aria-label="Billing">
+          <button type="button" class="subtab" role="tab" id="bill-tab-units" data-bill-tab="units" aria-controls="bill-panel-units" aria-selected="true">Apartments</button>
+          <button type="button" class="subtab" role="tab" id="bill-tab-invoices" data-bill-tab="invoices" aria-controls="bill-panel-invoices" aria-selected="false" tabindex="-1">Invoices</button>
+          <button type="button" class="subtab" role="tab" id="bill-tab-plans" data-bill-tab="plans" aria-controls="bill-panel-plans" aria-selected="false" tabindex="-1">Repeating charges</button>
+          <button type="button" class="subtab" role="tab" id="bill-tab-settings" data-bill-tab="settings" aria-controls="bill-panel-settings" aria-selected="false" tabindex="-1">Settings</button>
+        </div>
+
+        <div class="subpanel" id="bill-panel-units" role="tabpanel" aria-labelledby="bill-tab-units">
         <div class="table-wrap">
           <table class="table" id="unit-table">
             <thead>
@@ -192,9 +199,10 @@
             <tbody id="unit-tbody"></tbody>
           </table>
         </div>
+        </div>
 
+        <div class="subpanel" id="bill-panel-invoices" role="tabpanel" aria-labelledby="bill-tab-invoices" hidden>
         <div class="toolbar bill-toolbar">
-          <h2 class="group-heading tone-amber">Invoices</h2>
           <label class="field">
             <span class="visually-hidden">Filter invoices by status</span>
             <select id="invoice-filter" class="input">
@@ -221,13 +229,16 @@
           </table>
         </div>
         <p class="empty-note" id="invoice-empty" hidden>No invoices match that filter.</p>
+        </div>
 
-        <div class="toolbar bill-toolbar">
-          <h2 class="group-heading tone-green">Repeating charges</h2>
-          <button type="button" class="btn toolbar-end manager-only" id="btn-new-plan">Add repeating charge</button>
+        <div class="subpanel" id="bill-panel-plans" role="tabpanel" aria-labelledby="bill-tab-plans" hidden>
+        <div class="section-head manager-only">
+          <button type="button" class="btn btn-primary" id="btn-new-plan">Add repeating charge</button>
         </div>
         <div class="card-grid" id="plan-grid"></div>
+        </div>
 
+        <div class="subpanel" id="bill-panel-settings" role="tabpanel" aria-labelledby="bill-tab-settings" hidden>
         <form id="billing-form" class="settings-form">
           <fieldset class="settings-block tone-slate">
             <legend>Billing</legend>
@@ -257,6 +268,7 @@
             </div>
           </fieldset>
         </form>
+        </div>
       </div>
     </section>
 
