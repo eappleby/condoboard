@@ -550,9 +550,9 @@ The People tab, renamed from Board by Evan on 2026-12-02 because it holds
 residents and owners as well, has a Roles grid, a Board members grid and,
 when there are any, Residents and Non-resident owners grids. Inside it is
 still `board`: `data-tab`, `#view-board`, `renderMembers()`. Its address is
-`#people`, and `route()` still takes `#board` for older links. Add resident
-and Add board member open the same dialog with the "On the board" box
-unticked or ticked, and the title follows the box. A role
+`#people`, and `route()` still takes `#board` for older links. Add resident or
+owner and Add board member open the same dialog with the "On the board" box
+unticked or ticked. The title follows the boxes: board member, resident, or non-resident owner when "Lives in the building" is unticked. A role
 card is the role and its holder, and opens the role modal. A person tile is
 the picture, name, apartment, email and phone, with no role and no count.
 It is a `div`, not a button, because the email and phone are links: the
