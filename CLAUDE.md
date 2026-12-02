@@ -131,7 +131,12 @@ new key in the row built by `saveLinks()`.
 shown in the Residents group on the Board tab, offered on schedule rows, but
 never in the role holder select or the Responsibilities person filter.
 `boardMembers()` and `onBoard()` are the filters. Turning someone into a
-resident vacates their roles.
+resident vacates their roles. `lives_here` false, for someone off the
+board, makes them a non-resident owner: the Non-resident owners group on
+the Board tab, never offered on a schedule row, and the person dialog's
+title says so. `livesHere()` is the filter, and a board member always
+counts as living here. Evan asked for this on 2026-12-02 for Nancy Capozza,
+who owns an apartment but does not live in the building.
 
 A responsibility points at a role through `role_id`, and a role points at
 whoever holds it through `board_roles.member_id`. Nothing assigns a
@@ -194,7 +199,20 @@ reinterpretation:
 **Tables.** `billing_units` is one row per apartment, with Stripe's
 customer id and the linked bank as `pm_id`, `pm_label` and `pm_mandate`.
 People are tied to an apartment by `board_members.billing_unit_id`, set from
-the apartment's dialog. `billing_plans` is a repeating charge and
+the apartment's dialog. An apartment's owners and number are its people,
+by Evan's rule that billing follows what is editable on the site:
+`billing_units.name` is their names sorted and joined with " / ", and
+`apartment` the lowest of their apartment numbers. The trigger
+`board_members_sync_units` keeps the database copy in step through
+`billing_sync_unit()`, a security definer function, so an edit by any board
+member updates it, and the emails and Stripe read it. `syncUnit()` in
+`app.js` applies the same rule to the page's copy after a person is saved
+or removed. Keep the two alike. With nobody tied, an apartment keeps what
+it had. The apartment's dialog therefore has no name or number of its own,
+only its people, with Edit to open one on the Board tab. The migration of
+2026-12-02 made a person of everyone named in an apartment: Ali by his
+existing record, Oscar Bastidas as a resident of 5, and Nancy as a
+non-resident owner with no apartment number yet. `billing_plans` is a repeating charge and
 `billing_plan_amounts` its amount per apartment. `billing_invoices`,
 `billing_payments`, `billing_events` (Stripe events already handled) and
 `billing_settings` (one row) are the rest. Money is whole cents everywhere.
@@ -230,7 +248,13 @@ forged token would pass it.
 announce a new banking holder, then, only when `enabled`, apply yearly
 increases through `billing_apply_increases()` and make invoices. From
 `SEND_HOUR` (9): email invoices with no `emailed_at`, debit autopay, remind
-about past due. `dueDates()` only returns cycles between the lead time and
+the owners about past due invoices, and tell the banking holder.
+Reminders go 1, 3 and 7 days after the due date, Evan's schedule of
+2026-12-02, as `REMIND_AFTER`. `reminderStep()` sends each step once, and a
+run that missed some sends only the latest due, so switching billing on
+late does not send three at once. At `ALERT_AFTER` (7) days the banking
+holder gets one email listing every invoice still open, and `alerted_on`
+stops a second. An invoice that is processing is not late. `dueDates()` only returns cycles between the lead time and
 the due date, so a cycle whose due date has passed is never made. That is
 deliberate: switching billing on late must not charge for a month already
 collected elsewhere. The unique key on plan, apartment and period stops a
@@ -241,6 +265,13 @@ second invoice, and keeps a voided cycle voided.
 date. On the date, the database raises the stored amounts and moves the
 date on a year. `increased()` in the function and `round()` in the SQL must
 agree to the cent, which is why the function works in whole numbers.
+
+**Payment terms.** `billing_plans.issue_days_before` is the plan's payment
+terms, chosen in its dialog as On the due date or Net 5, 10, 15 or 30, by
+Evan's request. The plan stores the due date and the invoice goes out that
+many days before it. A value outside those choices from before still shows
+as its own option. A new plan and a new one time invoice default to the
+1st of next month, through `firstOfNextMonth()`.
 
 **Paying.** Stripe Checkout collects every bank and card detail, so none
 reaches the site. `/setup` is Checkout in setup mode and turns autopay on.
@@ -291,8 +322,10 @@ there. `route()` opens it, and leaves
 it for any other address. Stripe sends people back to `#mine`, and the
 emails to owners link to it, while the emails to the board link to
 `#billing`, through `to` in `noteHtml()`. The apartment's dialog ties
-people to it, and its Add a person fields add a resident with that email,
-or tie the person who already has it. Forms are locked with `lockForm()` for anyone but the
+people to it. Its Add a person fields add a resident, or a non-resident
+owner with Lives in the building unticked, or tie the person who already
+has that email. A person with no email can be added, as a co-owner who
+cannot sign in. Forms are locked with `lockForm()` for anyone but the
 holder. `invoiceState()` works out past due from the due date. It is never
 stored. After anything that changes at Stripe, `refreshBilling()` reloads
 the billing tables and `ME`. In demo mode `demoBilling()` stands in for the
@@ -307,6 +340,14 @@ carry no mute link.
 
 **Going live** means clearing the test customers and bank ids first, since
 they do not exist in live mode. README.md, "Billing", has the SQL.
+
+**Stripe's API version.** The account is on `2026-11-18.endive`. Since
+`2026-09-30.endive`, Stripe refuses `payment_method_types` on Checkout
+Sessions, PaymentIntents and SetupIntents. Every call here sends
+`allowed_payment_method_types` instead, which only narrows what is switched
+on under Payment methods in the Dashboard. Never bring the old parameter
+back, and check Stripe's changelog before adding a new call. The tests
+fail if any call sends it.
 
 Fees, checked 2026-12-01: bank 0.8% capped at $5, instant bank link $1.50,
 failed bank payment $4, dispute $15, card 2.9% plus 30 cents. Stripe

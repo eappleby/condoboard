@@ -286,6 +286,8 @@
       <p class="empty-note" id="member-empty" hidden>No board members yet.</p>
       <h2 class="group-heading tone-slate" id="resident-heading" hidden>Residents</h2>
       <div class="card-grid" id="resident-grid"></div>
+      <h2 class="group-heading tone-amber" id="owner-heading" hidden>Non-resident owners</h2>
+      <div class="card-grid" id="owner-grid"></div>
     </section>
 
     <!-- ============ FIXTURES ============ -->
@@ -776,6 +778,10 @@
           <input type="checkbox" id="mf-board">
           <span>On the board</span>
         </label>
+        <label class="checkbox-row check-field" id="mf-lives-row">
+          <input type="checkbox" id="mf-lives">
+          <span>Lives in the building</span>
+        </label>
         <div class="modal-actions">
           <button type="button" class="btn btn-danger" id="mf-delete" hidden>Delete</button>
           <span class="spacer"></span>
@@ -822,18 +828,8 @@
       </div>
       <form id="unit-form" class="modal-body">
         <input type="hidden" id="uf-id">
-        <div class="field-row">
-          <label class="field">
-            <span>Owners <span class="req">(required)</span></span>
-            <input class="input" id="uf-name" required>
-          </label>
-          <label class="field field-narrow">
-            <span>Apartment</span>
-            <input class="input" id="uf-apartment">
-          </label>
-        </div>
         <fieldset class="links-fieldset">
-          <legend>Can sign in and pay</legend>
+          <legend>Owners</legend>
           <div id="uf-people" class="check-list"></div>
           <div class="field-row manager-only">
             <label class="field">
@@ -845,6 +841,10 @@
               <input class="input" id="uf-new-email" type="email" autocomplete="off">
             </label>
           </div>
+          <label class="checkbox-row check-field manager-only">
+            <input type="checkbox" id="uf-new-lives" checked>
+            <span>Lives in the building</span>
+          </label>
           <p class="hint">Each person also has to be on the Cloudflare Access policy before they can sign in.</p>
         </fieldset>
         <p class="hint" id="uf-bank"></p>
@@ -931,12 +931,18 @@
         </div>
         <div class="field-row">
           <label class="field">
-            <span>First due date <span class="req">(required)</span></span>
+            <span>Next due date <span class="req">(required)</span></span>
             <input class="input" id="pf-first" type="date" required>
           </label>
           <label class="field">
-            <span>Invoice sent, days before due</span>
-            <input class="input" id="pf-lead" type="number" min="0" max="60" required>
+            <span>Payment terms</span>
+            <select class="input" id="pf-terms">
+              <option value="0">On the due date</option>
+              <option value="5">Net 5</option>
+              <option value="10">Net 10</option>
+              <option value="15">Net 15</option>
+              <option value="30">Net 30</option>
+            </select>
           </label>
           <label class="field">
             <span>Ends after</span>

@@ -142,7 +142,7 @@ test("autopay debits once on the due date and the webhook settles it", async () 
   assert.equal(call.params.amount, 41570);
   assert.equal(call.params.customer, "cus_evan");
   assert.equal(call.params.payment_method, "pm_evan");
-  assert.deepEqual(call.params.payment_method_types, ["us_bank_account"]);
+  assert.deepEqual(call.params.allowed_payment_method_types, ["us_bank_account"]);
   const inv = w.tables.billing_invoices.find((i) => i.unit_id === "u1");
   assert.equal(call.params.metadata.invoices, inv.id);
   assert.equal(inv.status, "processing");
@@ -199,15 +199,59 @@ test("a failed bank payment reopens the invoice, tells the owner and the banking
   await w.b.run();
   assert.equal(w.stripe.calls.filter((c) => c.path === "payment_intents" && c.method === "POST").length, 1, "autopay tries once");
 
-  // Past due the next day, then every 7 days.
+  // Past due 1, 3 and 7 days after, and the banking holder told at 7.
   w.mail.sent.length = 0;
-  w.clock.at = ny("2027-01-11", 9);
-  assert.equal((await w.b.run()).reminders, 1);
+  const day = async (d) => { w.clock.at = ny(d, 9); return await w.b.run(); };
+  let out = await day("2027-01-11");
+  assert.deepEqual([out.reminders, out.alerted], [1, 0]);
   assert.match(w.mail.sent[0].subject, /Past due: Common charges, January 2027, \$491\.95/);
-  w.clock.at = ny("2027-01-12", 9);
-  assert.equal((await w.b.run()).reminders, 0);
-  w.clock.at = ny("2027-01-18", 9);
-  assert.equal((await w.b.run()).reminders, 1);
+  assert.equal((await day("2027-01-12")).reminders, 0);
+  assert.equal((await day("2027-01-13")).reminders, 1);
+  assert.equal((await day("2027-01-14")).reminders, 0);
+  assert.equal((await day("2027-01-16")).reminders, 0);
+  w.mail.sent.length = 0;
+  out = await day("2027-01-17");
+  assert.deepEqual([out.reminders, out.alerted], [1, 1]);
+  const alert = w.mail.sent.find((m) => m.to === "evan@example.com" && /Payment not received/.test(m.subject));
+  assert.ok(alert, "the banking holder is told");
+  assert.equal(alert.subject, "Payment not received: $491.95 7 days late");
+  assert.match(alert.html, /Apt 3, invoice 1001, \$491\.95, due January 10, 2027/);
+  for (const d of ["2027-01-18", "2027-01-24", "2027-02-07"]) {
+    out = await day(d);
+    assert.deepEqual([out.reminders, out.alerted], [0, 0], d);
+  }
+});
+
+test("reminder steps", () => {
+  assert.equal(B.reminderStep("2027-01-10", "2027-01-10", null), null);
+  assert.equal(B.reminderStep("2027-01-10", "2027-01-11", null), 1);
+  assert.equal(B.reminderStep("2027-01-10", "2027-01-12", "2027-01-11"), null);
+  assert.equal(B.reminderStep("2027-01-10", "2027-01-13", "2027-01-11"), 3);
+  assert.equal(B.reminderStep("2027-01-10", "2027-01-17", "2027-01-13"), 7);
+  assert.equal(B.reminderStep("2027-01-10", "2027-02-20", "2027-01-17"), null);
+  // Switched on late: only the latest step that has come due, once.
+  assert.equal(B.reminderStep("2027-01-10", "2027-01-30", null), 7);
+  assert.equal(B.reminderStep("2027-01-10", "2027-01-31", "2027-01-30"), null);
+});
+
+test("an unpaid invoice is reported to the banking holder once, and not while a payment is under way", async () => {
+  const w = world(ny("2027-01-20", 9));
+  w.tables.billing_plans[0].active = false;
+  addInvoice(w, "late", "u3", 49195, { due_date: "2027-01-10", reminded_on: "2027-01-17" });
+  addInvoice(w, "moving", "u4", 34364, { due_date: "2027-01-10", status: "processing" });
+  addInvoice(w, "recent", "u4", 1000, { due_date: "2027-01-15" });
+  let out = await w.b.run();
+  assert.equal(out.alerted, 1);
+  assert.equal(w.tables.billing_invoices.find((i) => i.id === "late").alerted_on, "2027-01-20");
+  w.clock.at = ny("2027-01-21", 9);
+  assert.equal((await w.b.run()).alerted, 0);
+  // Nobody holds banking: nothing is marked, so it goes out once someone does.
+  w.tables.billing_invoices.find((i) => i.id === "recent").due_date = "2027-01-13";
+  w.tables.billing_settings[0].manager_member_id = null;
+  w.state.managerNow = null;
+  w.clock.at = ny("2027-01-22", 9);
+  assert.equal((await w.b.run()).alerted, 0);
+  assert.ok(!w.tables.billing_invoices.find((i) => i.id === "recent").alerted_on);
 });
 
 test("a debit Stripe refuses outright leaves the invoice open and does not loop", async () => {
@@ -272,7 +316,7 @@ test("paying by card adds the fee, and only for your own apartment", async () =>
   const r = await w.b.pay(ali, { invoices: ["i1"], method: "card" });
   assert.match(r.url, /^https:\/\/checkout\.stripe\.test\//);
   const s = w.stripe.calls.find((c) => c.path === "checkout/sessions").params;
-  assert.deepEqual(s.payment_method_types, ["card"]);
+  assert.deepEqual(s.allowed_payment_method_types, ["card"]);
   const total = s.line_items.reduce((n, l) => n + l.price_data.unit_amount, 0);
   assert.equal(total, B.cardTotal(49195, 2.9, 30));
   assert.equal(s.line_items[1].price_data.product_data.name, "Card fee");
@@ -321,7 +365,7 @@ test("paying by bank: Stripe's page without a linked bank, a direct debit with o
   let r = await w.b.pay(ali, { invoices: ["i1"], method: "bank" });
   assert.ok(r.url);
   const s = w.stripe.calls.find((c) => c.path === "checkout/sessions").params;
-  assert.deepEqual(s.payment_method_types, ["us_bank_account"]);
+  assert.deepEqual(s.allowed_payment_method_types, ["us_bank_account"]);
   assert.equal(s.line_items.length, 1);
   assert.equal(s.payment_intent_data.setup_future_usage, "off_session");
 
@@ -451,4 +495,22 @@ test("email text has no dashes and escapes names", () => {
   assert.match(B.toPlain(alert.html), /Open billing: https:\/\/site\.test\/#billing/);
   assert.ok(!alert.html.includes("#mine"));
   for (const text of [plain, m.subject]) assert.ok(!/[\u2013\u2014]| - /.test(text), text);
+});
+
+test("no call sends payment_method_types, which Stripe's current API refuses", async () => {
+  const w = world(ny("2027-01-05", 10));
+  addInvoice(w, "i1", "u3", 49195);
+  addInvoice(w, "i2", "u3", 1000);
+  const ali = await WHO(w, "ali@example.com");
+  await w.b.setup(ali);
+  await w.b.pay(ali, { invoices: ["i1"], method: "card" });
+  await w.b.pay(ali, { invoices: ["i1"], method: "bank" });
+  Object.assign(w.tables.billing_units[2], { pm_id: "pm_ali", stripe_customer_id: "cus_a" });
+  await w.b.pay(ali, { invoices: ["i2"], method: "bank" });
+  const posts = w.stripe.calls.filter((c) => c.method === "POST" && /checkout\/sessions|payment_intents|setup_intents/.test(c.path));
+  assert.equal(posts.length, 4);
+  for (const c of posts) {
+    assert.equal(c.params.payment_method_types, undefined, c.path);
+    assert.ok(Array.isArray(c.params.allowed_payment_method_types), c.path);
+  }
 });

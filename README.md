@@ -77,9 +77,12 @@ sample data and nothing is saved.
   the rest on its own tabs: Apartments, Invoices, Repeating charges and
   Settings. Repeating charges, such as the
   monthly common charges, become invoices on their own. Each has an amount
-  per apartment, a first due date, how many days ahead the invoice goes
-  out, and an optional yearly increase. One time invoices are added by
-  hand. An owner links a bank account once for autopay, or pays an invoice
+  per apartment, a next due date, payment terms (on the due date, or Net
+  5, 10, 15 or 30, which is how many days ahead the invoice goes out) and
+  an optional yearly increase. One time invoices are added by hand. New
+  due dates start on the 1st of next month. An apartment's owners and
+  number are the people tied to it on the Board tab, so editing someone
+  there updates billing and its emails. An owner links a bank account once for autopay, or pays an invoice
   by bank or by card. Any board member can see all of it. Only the person
   who holds the banking responsibility can change it. See Billing below.
 * **Account menu.** The picture at the right of the top bar, from Gravatar
@@ -159,7 +162,9 @@ is set to On. They have no mute link, since they are bills:
   apartment, at `#mine`.
 * **Receipt** and **Payment failed.** When Stripe reports the result. A
   failure also goes to the banking holder.
-* **Past due.** The day after the due date and every 7 days after.
+* **Past due.** 1, 3 and 7 days after the due date.
+* **Payment not received.** To the banking holder, once, for anything still
+  unpaid 7 days after the due date.
 * **Autopay is off.** When the bank ends the authorization.
 * **New banking holder.** To every board member, whether Billing is on or
   off, whenever the person who can change billing changes.
@@ -359,15 +364,17 @@ Do this in Stripe's test mode first, then go live.
    everyone but `ADMIN_EMAILS` for the minute between the two.
 3. On the Billing tab, under Settings, choose the responsibility whose
    holder manages billing, and save.
-4. On the Billing tab, under Apartments, open each apartment and check its
-   number. Tick who
-   can sign in and pay for it. For an owner who is not on the Board tab
-   yet, enter their name and email under Add a person, which adds them as a
-   resident.
+4. On the Billing tab, under Apartments, open each apartment and tick its
+   owners. Edit beside a person opens them on the Board tab, where their
+   name, apartment number and email are kept. For an owner who is not on
+   the Board tab yet, enter them under Add a person, and untick Lives in
+   the building for an owner who lives elsewhere. Only owners with an email
+   can sign in.
 5. In Cloudflare Access, add those owners' emails to the `372 12th`
    application's policy.
 6. In Stripe, switch to test mode. Under Settings, Payments, Payment
-   methods, turn on ACH Direct Debit. Cards are already on.
+   methods, turn on ACH Direct Debit. Cards are already on. Each payment
+   only narrows that list, so a method switched off there is not offered.
 7. Under Developers, API keys, copy the secret key. Set it and deploy the
    function:
 
@@ -431,8 +438,8 @@ To go live:
 
 How billing behaves:
 
-* **Invoices.** A repeating charge makes its invoices the set number of
-  days before each due date and emails them from 9AM Eastern. A cycle whose
+* **Invoices.** A repeating charge makes each invoice as many days before
+  its due date as its payment terms say, and emails it from 9AM Eastern. A cycle whose
   due date has already passed is never made, so switching billing on late
   cannot charge for a month collected elsewhere. Bill that one by hand.
 * **Autopay.** On the due date, from 9AM, each apartment on autopay is
@@ -450,7 +457,9 @@ How billing behaves:
   invoice made before the date but due on or after it already carries the
   increase.
 * **Past due.** An unpaid invoice is past due the day after its due date.
-  The owners are reminded that day and every 7 days after.
+  The owners are reminded 1, 3 and 7 days after the due date, then no
+  more. At 7 days the banking holder gets one email listing every invoice
+  still unpaid.
 * **Paid another way.** Open the invoice, say how it was paid and press
   Record payment.
 * **Who manages it.** Whenever the banking responsibility has a new

@@ -33,8 +33,9 @@
 //              holder, applies a yearly increase on its date, and makes the
 //              invoices that are within their plan's lead time
 //   from 9AM   emails new invoices, debits the apartments on autopay for
-//              invoices that are due, and reminds about unpaid invoices the
-//              day after they were due and every 7 days after that
+//              invoices that are due, reminds the owners about an unpaid
+//              invoice 1, 3 and 7 days after it was due, and tells the
+//              banking holder once about any still unpaid after 7 days
 //
 // Nothing past the banking email happens while billing is switched off on
 // the Billing tab.
@@ -58,8 +59,10 @@
 export const ZONE = "America/New_York";
 /** The hour, New York time, from which emails and autopay go out. */
 export const SEND_HOUR = 9;
-/** Days between reminders about an unpaid invoice. */
-export const REMIND_EVERY = 7;
+/** Days after the due date on which an unpaid invoice's owners are reminded. */
+export const REMIND_AFTER = [1, 3, 7];
+/** Days after the due date at which the banking holder is told it is still unpaid. */
+export const ALERT_AFTER = 7;
 /** Most invoices in one payment. Stripe caps a metadata value at 500 characters. */
 export const MAX_PER_PAYMENT = 10;
 
@@ -262,6 +265,10 @@ export function form(obj: any, prefix = ""): string[] {
   return out;
 }
 
+// Stripe's API version 2026-09-30.endive removed payment_method_types from
+// Checkout Sessions, PaymentIntents and SetupIntents. Every call here uses
+// allowed_payment_method_types, which only narrows what the Dashboard has
+// switched on, so ACH Direct Debit must be on under Payment methods there.
 export type Stripe = (method: string, path: string, params?: any, idempotencyKey?: string) => Promise<any>;
 
 export function makeStripe(secret: string, fetchFn: typeof fetch = fetch): Stripe {
@@ -415,8 +422,24 @@ type Invoice = {
   id: string; number: number; unit_id: string; plan_id: string | null; period: string | null;
   description: string; amount_cents: number; issued_on: string; due_date: string; status: string;
   paid_on: string | null; emailed_at: string | null; autopay_tried_on: string | null; reminded_on: string | null;
+  alerted_on?: string | null;
 };
 type Person = { id: string; name: string; email: string | null; on_board?: boolean; billing_unit_id?: string | null };
+
+/**
+ * The reminder due for an invoice on day, as the number of days late it
+ * stands for, or null. Each step in REMIND_AFTER is sent once. A run that
+ * missed a step, such as when billing was switched on late, sends the latest
+ * one that has come due and none before it, and nothing goes out after the
+ * last step.
+ */
+export function reminderStep(due: string, day: string, remindedOn: string | null): number | null {
+  const late = dayDiff(due, day);
+  const step = REMIND_AFTER.filter((s) => s <= late).pop();
+  if (step === undefined) return null;
+  if (remindedOn && remindedOn >= addDays(due, step)) return null;
+  return step;
+}
 
 export function unitLabel(u: { name: string; apartment: string | null }): string {
   const apt = String(u.apartment || "").replace(/^\s*apt\.?\s*/i, "").trim();
@@ -668,7 +691,7 @@ export function createBilling(deps: Deps) {
     const customer = await customerFor(unit, who.email);
     const s = await stripe("POST", "checkout/sessions", {
       mode: "setup", customer,
-      payment_method_types: ["us_bank_account"],
+      allowed_payment_method_types: ["us_bank_account"],
       payment_method_options: { us_bank_account: { financial_connections: { permissions: ["payment_method"] } } },
       setup_intent_data: { metadata: { unit_id: unit.id } },
       metadata: { unit_id: unit.id },
@@ -821,7 +844,7 @@ export function createBilling(deps: Deps) {
     const pi = await stripe("POST", "payment_intents", {
       amount: total, currency: "usd",
       customer: unit.stripe_customer_id, payment_method: unit.pm_id,
-      payment_method_types: ["us_bank_account"],
+      allowed_payment_method_types: ["us_bank_account"],
       confirm: "true",
       description: invs.map((i) => i.description).join(", ").slice(0, 300),
       metadata: { invoices: invs.map((i) => i.id).join(","), unit_id: unit.id, method: "bank", fee_cents: 0 },
@@ -872,7 +895,7 @@ export function createBilling(deps: Deps) {
       const fee = cardTotal(total, s.card_percent, s.card_fixed_cents) - total;
       const customer = await customerFor(unit, who.email);
       const session = await stripe("POST", "checkout/sessions", {
-        mode: "payment", customer, payment_method_types: ["card"],
+        mode: "payment", customer, allowed_payment_method_types: ["card"],
         line_items: lineItems(invs, fee),
         payment_intent_data: { metadata: { ...meta, method: "card", fee_cents: fee } },
         metadata: meta,
@@ -896,7 +919,7 @@ export function createBilling(deps: Deps) {
 
     const customer = await customerFor(unit, who.email);
     const session = await stripe("POST", "checkout/sessions", {
-      mode: "payment", customer, payment_method_types: ["us_bank_account"],
+      mode: "payment", customer, allowed_payment_method_types: ["us_bank_account"],
       payment_method_options: { us_bank_account: { financial_connections: { permissions: ["payment_method"] } } },
       line_items: lineItems(invs, 0),
       payment_intent_data: { setup_future_usage: "off_session", metadata: { ...meta, method: "bank", fee_cents: 0 } },
@@ -1127,7 +1150,7 @@ export function createBilling(deps: Deps) {
     const late: Invoice[] = await db.select("billing_invoices", { eq: { status: "open" }, lt: { due_date: day }, order: "number.asc" });
     let sent = 0;
     for (const inv of late) {
-      if (inv.reminded_on && dayDiff(inv.reminded_on, day) < REMIND_EVERY) continue;
+      if (reminderStep(inv.due_date, day, inv.reminded_on) === null) continue;
       const unit = units.get(inv.unit_id);
       const people = unit ? await peopleOf(unit.id) : [];
       if (!unit || !people.length) continue;
@@ -1137,6 +1160,25 @@ export function createBilling(deps: Deps) {
       }
     }
     return sent;
+  }
+
+  /** One email to the banking holder listing what is still unpaid ALERT_AFTER days on. Each invoice once. */
+  async function alertManager(units: Map<string, Unit>, day: string) {
+    const late: Invoice[] = (await db.select("billing_invoices",
+      { eq: { status: "open" }, lte: { due_date: addDays(day, -ALERT_AFTER) }, isNull: ["alerted_on"], order: "due_date.asc" }));
+    if (!late.length) return 0;
+    const m = await manager();
+    if (!m || !m.email) return 0;
+    const total = late.reduce((n, i) => n + i.amount_cents, 0);
+    const lines = late.map((i) => {
+      const u = units.get(i.unit_id);
+      return `${u ? unitLabel(u) : "An apartment"}, invoice ${i.number}, ${money(i.amount_cents)}, due ${prettyDate(i.due_date)}`;
+    });
+    const ok = await send([boardAlertEmail(m, "Payment not received",
+      `${money(total)} ${ALERT_AFTER} days late`, lines, site)]);
+    if (!ok) return 0;
+    for (const i of late) await db.update("billing_invoices", { alerted_on: day }, { eq: { id: i.id } });
+    return late.length;
   }
 
   async function run(opts: { only?: string | null } = {}) {
@@ -1157,6 +1199,7 @@ export function createBilling(deps: Deps) {
     out.invoices_emailed = await emailNewInvoices(units);
     out.autopay_started = await runAutopay(units, local.ymd);
     out.reminders = await remindPastDue(units, local.ymd);
+    out.alerted = await alertManager(units, local.ymd);
     return out;
   }
 

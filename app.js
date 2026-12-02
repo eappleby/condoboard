@@ -115,6 +115,8 @@
       pm_id: i === 1 ? "demo" : null, pm_label: i === 1 ? "Sample Bank ending 4321" : null,
     }));
     members[0].billing_unit_id = units[0].id;
+    members.push({ id: uid(), name: "Sample Landlord", email: "landlord@example.com", phone: "", apartment: "1",
+      on_board: false, lives_here: false, billing_unit_id: units[0].id });
     members[1].billing_unit_id = units[1].id;
     members[2].billing_unit_id = units[1].id;
     const plans = [{ id: uid(), name: "Sample common charges", frequency: "monthly", first_due: d(-50),
@@ -322,8 +324,11 @@
   }
   function memberById(id) { return S.members.find((m) => m.id === id); }
   // Residents are people records that are not on the board. They can be on
-  // schedules but cannot hold roles.
+  // schedules but cannot hold roles. A person who is not on the board and
+  // does not live in the building is a non-resident owner: shown in their
+  // own group and never offered on a schedule.
   function onBoard(m) { return m.on_board !== false; }
+  function livesHere(m) { return onBoard(m) || m.lives_here !== false; }
   function boardMembers() { return S.members.filter(onBoard); }
   function roleById(id) { return S.roles.find((r) => r.id === id); }
   function sortedRoles() {
@@ -703,11 +708,14 @@
         (m.phone ? '<div class="contact-line"><a href="tel:' + esc(m.phone) + '">' + esc(m.phone) + "</a></div>" : "") +
         "</div>";
     const board = boardMembers();
-    const residents = S.members.filter((m) => !onBoard(m));
+    const residents = S.members.filter((m) => !onBoard(m) && livesHere(m));
+    const owners = S.members.filter((m) => !livesHere(m));
     $("member-grid").innerHTML = board.map((m) => tile(m, "blue")).join("");
     $("member-empty").hidden = board.length > 0;
     $("resident-grid").innerHTML = residents.map((m) => tile(m, "slate")).join("");
     $("resident-heading").hidden = !residents.length;
+    $("owner-grid").innerHTML = owners.map((m) => tile(m, "amber")).join("");
+    $("owner-heading").hidden = !owners.length;
   }
 
   function renderFilterOptions() {
@@ -1270,24 +1278,32 @@
   });
 
   // ---------------- member modal ----------------
+  // The dialog's title follows its two boxes.
+  function memberKind() {
+    return $("mf-board").checked ? "board member" : $("mf-lives").checked ? "resident" : "non-resident owner";
+  }
+  function syncMemberKind() {
+    // Only someone off the board can live elsewhere.
+    $("mf-lives-row").hidden = $("mf-board").checked;
+    $("member-modal-title").textContent = ($("mf-id").value ? "Edit " : "Add ") + memberKind();
+  }
   function openMemberModal(m, resident) {
     const board = m ? onBoard(m) : !resident;
-    $("member-modal-title").textContent = (m ? "Edit " : "Add ") + (board ? "board member" : "resident");
     $("mf-board").checked = board;
+    $("mf-lives").checked = m ? livesHere(m) : true;
     $("mf-id").value = m ? m.id : "";
     $("mf-name").value = m ? m.name : "";
     $("mf-apartment").value = m ? (m.apartment || "") : "";
     $("mf-email").value = m ? (m.email || "") : "";
     $("mf-phone").value = m ? (m.phone || "") : "";
     $("mf-delete").hidden = !m;
+    syncMemberKind();
     openModal("member-modal");
     $("mf-name").focus();
   }
 
-  $("mf-board").addEventListener("change", () => {
-    const what = $("mf-board").checked ? "board member" : "resident";
-    $("member-modal-title").textContent = ($("mf-id").value ? "Edit " : "Add ") + what;
-  });
+  $("mf-board").addEventListener("change", syncMemberKind);
+  $("mf-lives").addEventListener("change", syncMemberKind);
 
   $("member-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1298,6 +1314,7 @@
       email: $("mf-email").value.trim() || null,
       phone: $("mf-phone").value.trim() || null,
       on_board: $("mf-board").checked,
+      lives_here: $("mf-board").checked || $("mf-lives").checked,
     };
     try {
       if (id) {
@@ -1315,6 +1332,7 @@
         S.members.push(await getStore().insert("members", row));
       }
       await hashEmails();
+      syncUnits();
       closeModal("member-modal");
       toast("Saved.");
       renderFilterOptions();
@@ -1325,13 +1343,15 @@
   $("mf-delete").addEventListener("click", async () => {
     const id = $("mf-id").value;
     const m = memberById(id);
-    const ask = m && !onBoard(m) ? "Remove this resident?" : "Remove this board member? Their roles become vacant.";
+    const ask = m && !onBoard(m) ? "Remove this " + (livesHere(m) ? "resident" : "owner") + "?"
+      : "Remove this board member? Their roles become vacant.";
     if (!id || !confirm(ask)) return;
     try {
       await getStore().remove("members", id);
       S.members = S.members.filter((x) => x.id !== id);
       S.slotPeople = S.slotPeople.filter((p) => p.member_id !== id);
       S.roles.forEach((r) => { if (r.member_id === id) r.member_id = null; });
+      syncUnits();
       closeModal("member-modal");
       toast("Removed.");
       renderFilterOptions();
@@ -1700,7 +1720,7 @@
         "</div>";
       }).join("");
       const taken = new Set(s.people.map((p) => p.member_id));
-      const choices = S.members.filter((m) => !taken.has(m.id))
+      const choices = S.members.filter((m) => !taken.has(m.id) && livesHere(m))
         .sort((a, b) => apartment(a.apartment).localeCompare(apartment(b.apartment), undefined, { numeric: true }) || a.name.localeCompare(b.name));
       return '<div class="doc-row slot-row" draggable="true" data-i="' + i + '">' + GRIP +
         '<div class="slot-body">' +
@@ -2089,6 +2109,22 @@
     return S.units.slice().sort((a, b) => (a.position || 0) - (b.position || 0) || a.name.localeCompare(b.name));
   }
   function peopleOfUnit(id) { return S.members.filter((m) => m.billing_unit_id === id); }
+  // An apartment's owners and number come from the people tied to it, so an
+  // edit on the Board tab shows here. The database does the same for its own
+  // copy, through billing_sync_unit(), which the emails read. Keep the two
+  // rules alike: names sorted and joined with a slash, and the lowest
+  // apartment number among them. With nobody tied, an apartment keeps what
+  // it had.
+  function syncUnit(u) {
+    const people = peopleOfUnit(u.id).filter((m) => String(m.name || "").trim());
+    if (people.length) {
+      u.name = people.map((m) => m.name.trim())
+        .sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0)).join(" / ");
+    }
+    const apts = people.map((m) => apartment(m.apartment)).filter(Boolean).sort();
+    if (apts.length) u.apartment = apts[0];
+  }
+  function syncUnits() { (S.units || []).forEach(syncUnit); }
 
   // An unpaid invoice past its due date reads as past due. That is worked
   // out here, never stored.
@@ -2130,6 +2166,15 @@
     return null;
   }
   const PLAN_LABEL = { monthly: "Monthly", quarterly: "Quarterly", annual: "Yearly" };
+  // Payment terms: the invoice goes out this many days before it is due.
+  // Stored as billing_plans.issue_days_before.
+  const TERMS = [0, 5, 10, 15, 30];
+  function termsLabel(days) { return Number(days) ? "Net " + Number(days) : "On the due date"; }
+  /** The 1st of next month, the default due date. */
+  function firstOfNextMonth() {
+    const d = new Date();
+    return ymd(new Date(d.getFullYear(), d.getMonth() + 1, 1));
+  }
 
   // ---------------- the billing function ----------------
   async function billingCall(route, body) {
@@ -2392,7 +2437,8 @@
       const total = S.planAmounts.filter((a) => a.plan_id === p.id).reduce((n, a) => n + a.amount_cents, 0);
       return '<button type="button" class="info-card tone-' + (next ? "green" : "slate") + '" data-plan="' + p.id + '">' +
         "<h3>" + esc(p.name) + "</h3>" +
-        '<div class="sub">' + (next ? PLAN_LABEL[p.frequency] + ", next due " + esc(fmtDate(next)) : p.active === false ? "Paused" : "Ended") + "</div>" +
+        '<div class="sub">' + (next ? PLAN_LABEL[p.frequency] + ", " + termsLabel(p.issue_days_before) + ", next due " + esc(fmtDate(next))
+          : p.active === false ? "Paused" : "Ended") + "</div>" +
         '<div class="contact-line">' + esc(fmtCents(total)) + " each time</div>" +
         (p.increase_percent != null && p.next_increase_on
           ? '<div class="contact-line">' + esc(Number(p.increase_percent)) + "% increase on " + esc(fmtDate(p.next_increase_on)) + "</div>" : "") +
@@ -2487,35 +2533,46 @@
   function openUnitModal(u) {
     $("unit-modal-title").textContent = unitLabel(u);
     $("uf-id").value = u.id;
-    $("uf-name").value = u.name;
-    $("uf-apartment").value = apartment(u.apartment);
-    const people = S.members.slice().sort((a, b) => a.name.localeCompare(b.name));
+    // The people tied to it first. Their names and apartment numbers are
+    // edited on the Board tab, which Edit opens.
+    const mine = (m) => (m.billing_unit_id === u.id ? 0 : 1);
+    const people = S.members.slice().sort((a, b) => mine(a) - mine(b) || a.name.localeCompare(b.name));
     $("uf-people").innerHTML = people.map((m) => {
       const other = m.billing_unit_id && m.billing_unit_id !== u.id ? unitById(m.billing_unit_id) : null;
-      return '<label class="checkbox-row check-field"><input type="checkbox" value="' + m.id + '"' +
+      return '<div class="owner-row"><label class="checkbox-row check-field"><input type="checkbox" value="' + m.id + '"' +
         (m.billing_unit_id === u.id ? " checked" : "") + "><span>" + esc(m.name) +
-        '<span class="muted">, ' + esc(m.email || "no email") + (other ? ", now " + esc(unitLabel(other)) : "") + "</span></span></label>";
+        '<span class="muted">, ' + esc(m.email || "no email") + (other ? ", now " + esc(unitLabel(other)) : "") + "</span></span></label>" +
+        '<button type="button" class="btn" data-edit-person="' + m.id + '">Edit<span class="visually-hidden"> ' + esc(m.name) + "</span></button></div>";
     }).join("");
     $("uf-new-name").value = "";
     $("uf-new-email").value = "";
+    $("uf-new-lives").checked = true;
     $("uf-bank").textContent = u.pm_id
       ? (u.autopay ? "Autopay from " : "Autopay is off. Linked to ") + (u.pm_label || "a bank account") + "."
       : "No bank account linked.";
     lockForm("unit-form", !isManager());
     openModal("unit-modal");
-    if (isManager()) $("uf-name").focus();
   }
+  $("uf-people").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-edit-person]");
+    if (!b) return;
+    const m = memberById(b.dataset.editPerson);
+    closeModal("unit-modal");
+    if (m) openMemberModal(m);
+  });
 
   $("unit-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const u = unitById($("uf-id").value);
     if (!u || !isManager()) return;
-    const row = { name: $("uf-name").value.trim(), apartment: apartment($("uf-apartment").value) || null };
     const newName = $("uf-new-name").value.trim(), newEmail = $("uf-new-email").value.trim();
     try {
-      if (newName && !newEmail) throw invalid("An owner signs in with their email, so enter one.", $("uf-new-email"));
       if (newEmail && !newName) throw invalid("Enter the person's name.", $("uf-new-name"));
-      Object.assign(u, (await getStore().update("units", u.id, row)) || row);
+      if (newName && !newEmail) {
+        // Someone with no email is an owner who cannot sign in, such as a co-owner.
+        S.members.push(await getStore().insert("members", { name: newName, apartment: apartment(u.apartment) || null,
+          on_board: false, lives_here: $("uf-new-lives").checked, billing_unit_id: u.id }));
+      }
       if (newEmail) {
         // Someone already on the Board tab with that email is tied to the
         // apartment. Otherwise they are added as a resident.
@@ -2527,7 +2584,7 @@
           if (box) box.checked = true;
         } else {
           S.members.push(await getStore().insert("members", { name: newName, email: newEmail,
-            apartment: row.apartment, on_board: false, billing_unit_id: u.id }));
+            apartment: apartment(u.apartment) || null, on_board: false, lives_here: $("uf-new-lives").checked, billing_unit_id: u.id }));
           await hashEmails();
         }
       }
@@ -2538,6 +2595,7 @@
         await getStore().update("members", m.id, { billing_unit_id: want });
         m.billing_unit_id = want;
       }
+      syncUnits();
       closeModal("unit-modal");
       toast("Saved.");
       renderMembers();
@@ -2582,7 +2640,7 @@
     $("if-summary").innerHTML = inv ? esc(u ? unitLabel(u) + (unitLabel(u) !== u.name ? ", " + u.name : "") : "") + " " + invoiceBadge(inv) +
       (inv.status === "open" && !inv.emailed_at ? ' <span class="muted">Not emailed</span>' : "") : "";
     $("if-description").value = inv ? inv.description : "";
-    $("if-due").value = inv ? inv.due_date : "";
+    $("if-due").value = inv ? inv.due_date : firstOfNextMonth();
     $("if-amount").value = inv ? centsInput(inv.amount_cents) : "";
     $("if-amount-field").hidden = !inv;
     $("if-amount").required = !!inv;
@@ -2682,8 +2740,14 @@
     $("pf-id").value = p ? p.id : "";
     $("pf-name").value = p ? p.name : "";
     $("pf-frequency").value = p ? p.frequency : "monthly";
-    $("pf-first").value = p ? p.first_due : "";
-    $("pf-lead").value = p ? p.issue_days_before : 10;
+    $("pf-first").value = p ? p.first_due : firstOfNextMonth();
+    // A value set before the choices were fixed stays selectable.
+    const lead = String(p ? Number(p.issue_days_before) || 0 : 10);
+    $("pf-terms").querySelectorAll("option[data-extra]").forEach((o) => o.remove());
+    if (!TERMS.includes(Number(lead))) {
+      $("pf-terms").insertAdjacentHTML("beforeend", '<option value="' + lead + '" data-extra>' + lead + " days</option>");
+    }
+    $("pf-terms").value = lead;
     $("pf-ends").value = p ? (p.ends_on || "") : "";
     $("pf-percent").value = p && p.increase_percent != null ? Number(p.increase_percent) : "";
     $("pf-increase").value = p ? (p.next_increase_on || "") : "";
@@ -2713,7 +2777,7 @@
       const amounts = readAmounts("pf-units");
       const row = {
         name: $("pf-name").value.trim(), frequency: $("pf-frequency").value, first_due: $("pf-first").value,
-        issue_days_before: Math.max(0, Math.min(60, Number($("pf-lead").value) || 0)),
+        issue_days_before: Math.max(0, Math.min(60, Number($("pf-terms").value) || 0)),
         ends_on: $("pf-ends").value || null, increase_percent: percent,
         next_increase_on: $("pf-increase").value || null, active: $("pf-active").checked,
       };
@@ -3067,6 +3131,7 @@
       S.fixtures = S.fixtures || [];
       ["units", "plans", "planAmounts", "invoices", "payments"].forEach((k) => { S[k] = S[k] || []; });
       S.billing = S.billing || null;
+      syncUnits();
       if (demoMode) {
         ME = demoMe();
         if (ownerMode()) document.body.classList.add("owner-mode");
