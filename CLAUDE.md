@@ -694,6 +694,10 @@ The apartment is stored as a bare number, since "Apt" is implied, and
 * The tab that edits `reminder_settings` is labeled Notifications, with
   `data-tab="notifications"` and `#notifications`. Its functions keep the
   old Settings names, such as `renderSettings()`.
+* Every email preview goes through `showPreviewEmail()`, which swaps in a
+  new copy of `#sf-preview-frame` each time. Chrome showed a second email in
+  the same sandboxed frame for a moment and then drew it blank, which Evan
+  hit on 2026-12-02. Never set `srcdoc` on the existing frame.
 * `[hidden] { display: none !important }` in style.css is what makes hiding
   work, since several classes set `display: flex`. Do not remove it.
 * Fieldsets default to `min-width: min-content`, which pushed the schedule

@@ -2513,8 +2513,8 @@
   });
 
   $("bf-preview").addEventListener("click", async () => {
-    const body = $("sf-preview-body"), frame = $("sf-preview-frame");
-    frame.hidden = true;
+    const body = $("sf-preview-body");
+    showPreviewEmail("");
     $("preview-modal-title").textContent = "Email preview";
     body.innerHTML = '<p class="muted">Working.</p>';
     openModal("preview-modal");
@@ -2522,8 +2522,7 @@
       const d = await billingCall("preview");
       body.innerHTML = (d.note ? '<p class="muted">' + esc(d.note) + "</p>" : "") +
         (d.html ? "<p><b>To:</b> " + esc(d.to || "nobody") + "<br><b>Subject:</b> " + esc(d.subject || "") + "</p>" : "");
-      frame.srcdoc = d.html || "";
-      frame.hidden = !d.html;
+      showPreviewEmail(d.html || "");
     } catch (err) {
       body.innerHTML = '<p class="muted">Could not build the preview. ' + esc(err.message) + "</p>";
     }
@@ -2877,10 +2876,21 @@
 
   // Calls the Edge Function. Preview shows the real email in a dialog and
   // never sends. Send now delivers immediately.
+  // Shows an email in the preview dialog, in a frame made new each time.
+  // Chrome draws a sandboxed frame blank when it is given a second email,
+  // after showing the first for a moment, so a frame is never reused.
+  function showPreviewEmail(html) {
+    const old = $("sf-preview-frame");
+    const frame = old.cloneNode(false);
+    frame.removeAttribute("srcdoc");
+    frame.hidden = !html;
+    if (html) frame.srcdoc = html;
+    old.replaceWith(frame);
+  }
+
   async function callReminderFunction(mode, kind) {
     const body = $("sf-preview-body");
-    const frame = $("sf-preview-frame");
-    frame.hidden = true;
+    showPreviewEmail("");
     $("preview-modal-title").textContent = mode === "dry" ? "Email preview" : "Sending";
     openModal("preview-modal");
 
@@ -2917,8 +2927,7 @@
           (data.html
             ? "<p><b>To:</b> " + esc(to || "nobody") + "<br><b>Subject:</b> " + esc(data.subject || "") + "</p>"
             : "");
-        frame.srcdoc = data.html || "";
-        frame.hidden = !data.html;
+        showPreviewEmail(data.html || "");
       } else {
         const sent = data.sent || 0;
         body.innerHTML = sent
