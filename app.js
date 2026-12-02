@@ -542,8 +542,53 @@
     const m = r && memberById(r.member_id);
     return m ? m.name.trim().split(/\s+/)[0] : "";
   }
-  // Clicking a column heading sorts by it, then reverses. With no key the
-  // table keeps its usual order: open items by due date, then done ones.
+  // Every table sorts by clicking a column heading, then reverses on a
+  // second click. A table keeps its key and direction in a sort state, and
+  // maps each key to a function giving a row's value. Empty values go last
+  // whichever way the column is sorted. Rows arrive in the table's usual
+  // order and the sort is stable, so ties keep it. Strings compare with
+  // numbers inside them read as numbers, so Apt 2 comes before Apt 10.
+  function compareVals(x, y) {
+    if (x == null || y == null) return (x == null) - (y == null);
+    return typeof x === "number" && typeof y === "number" ? x - y
+      : String(x).localeCompare(String(y), undefined, { numeric: true, sensitivity: "base" });
+  }
+  function sortRows(rows, sort, values) {
+    const val = sort.key && values[sort.key];
+    if (!val) return rows;
+    return rows.sort((a, b) => {
+      const x = val(a), y = val(b);
+      return x == null || y == null ? compareVals(x, y) : compareVals(x, y) * sort.dir;
+    });
+  }
+  function markSort(table, sort) {
+    table.querySelectorAll("th[data-sort]").forEach((th) => {
+      const on = th.dataset.sort === sort.key;
+      th.setAttribute("aria-sort", on ? (sort.dir > 0 ? "ascending" : "descending") : "none");
+    });
+  }
+  // Headings are found by delegation, so tables drawn later work too. A
+  // table rebuilt by the render loses focus, so it goes back to the same
+  // heading, found through the table's data-sort-table name.
+  function onSortClick(root, sortOf, render) {
+    root.addEventListener("click", (e) => {
+      const b = e.target.closest("th[data-sort] button");
+      if (!b) return;
+      const table = b.closest("table");
+      const sort = sortOf(table);
+      const key = b.parentElement.dataset.sort;
+      if (sort.key === key) sort.dir = -sort.dir;
+      else { sort.key = key; sort.dir = 1; }
+      render();
+      if (!document.body.contains(b)) {
+        const again = root.querySelector('table[data-sort-table="' + table.dataset.sortTable + '"] th[data-sort="' + key + '"] button');
+        if (again) again.focus();
+      }
+    });
+  }
+
+  // With no key the task table keeps its usual order: open items by due
+  // date, then done ones.
   const taskSort = { key: null, dir: 1 };
   const SORT_VALUE = {
     title: (t) => t.title.toLowerCase(),
@@ -592,22 +637,10 @@
     if (!showStatus && taskSort.key === "status") taskSort.key = null;
 
     const rank = { open: 0, in_progress: 0, done: 1, canceled: 2 };
-    if (taskSort.key) {
-      // Empty values go last whichever way the column is sorted.
-      const val = SORT_VALUE[taskSort.key];
-      rows.sort((a, b) => {
-        const x = val(a), y = val(b);
-        if (x == null || y == null) return (x == null) - (y == null);
-        return (typeof x === "number" ? x - y : String(x).localeCompare(String(y))) * taskSort.dir;
-      });
-    } else {
-      rows.sort((a, b) => (rank[a.status] - rank[b.status]) ||
-        ((a.due_date || "9999").localeCompare(b.due_date || "9999")));
-    }
-    document.querySelectorAll("#task-table th[data-sort]").forEach((th) => {
-      const on = th.dataset.sort === taskSort.key;
-      th.setAttribute("aria-sort", on ? (taskSort.dir > 0 ? "ascending" : "descending") : "none");
-    });
+    rows.sort((a, b) => (rank[a.status] - rank[b.status]) ||
+      ((a.due_date || "9999").localeCompare(b.due_date || "9999")));
+    sortRows(rows, taskSort, SORT_VALUE);
+    markSort($("task-table"), taskSort);
 
     $("task-tbody").innerHTML = rows.map((t) => {
       const due = dueText(t);
@@ -1634,13 +1667,31 @@
     return "Reminders " + andList(days.map((d) => WEEKDAYS[d])) + " at " + hourLabel(sc.remind_hour == null ? 7 : sc.remind_hour);
   }
 
+  // Each schedule's table sorts on its own. Its usual order is the one the
+  // board set by dragging, and a heading only changes the view. A yearly
+  // period sorts by where it falls in this year.
+  const scheduleSorts = {};
+  function scheduleSort(id) { return scheduleSorts[id] || (scheduleSorts[id] = { key: null, dir: 1 }); }
+  const SLOT_VALUE = {
+    period: (s) => {
+      const r = rangesFor(s.id)[0];
+      if (!r || !r.start_date) return null;
+      return s.repeats_yearly !== false ? todayStr().slice(0, 4) + r.start_date.slice(4) : r.start_date;
+    },
+    apt: (s) => apartment(s.responsible) || null,
+    people: (s) => namesOf(s.id).join(", ") || null,
+  };
   function renderSchedules() {
     const today = todayStr();
     const list = S.schedules.slice().sort(byPosition);
     $("schedule-list").innerHTML = list.map((sc) => {
+      const sort = scheduleSort(sc.id);
       const slots = slotsFor(sc.id);
       const current = slots.find((s) => isCurrentSlot(s, today));
-      const rows = slots.map((s) => {
+      const sortTh = (key, label) => '<th scope="col" data-sort="' + key + '" aria-sort="' +
+        (sort.key === key ? (sort.dir > 0 ? "ascending" : "descending") : "none") +
+        '"><button type="button">' + label + "</button></th>";
+      const rows = sortRows(slots.slice(), sort, SLOT_VALUE).map((s) => {
         const on = isCurrentSlot(s, today);
         return '<tr class="' + (on ? "slot-current" : "") + '">' +
           "<td>" + esc(slotPeriod(s)) + (on ? ' <span class="badge badge-open">Now</span>' : "") + "</td>" +
@@ -1665,8 +1716,8 @@
             esc(slotPeriod(current)) + "</p>"
           : "") +
         (slots.length
-          ? '<div class="table-wrap"><table class="table schedule-table"><thead><tr>' +
-            '<th scope="col">Period</th><th scope="col">Apartment</th><th scope="col">People</th>' +
+          ? '<div class="table-wrap"><table class="table schedule-table" data-sort-table="' + sc.id + '"><thead><tr>' +
+            sortTh("period", "Period") + sortTh("apt", "Apartment") + sortTh("people", "People") +
             "</tr></thead><tbody>" + rows + "</tbody></table></div>"
           : '<p class="link-none">No rows yet.</p>') +
         "</article>";
@@ -2105,8 +2156,10 @@
   }
   function unitById(id) { return S.units.find((u) => u.id === id); }
   function unitLabel(u) { const a = apartment(u.apartment); return a ? "Apt " + a : u.name; }
+  // Apartments list by number everywhere, with any lacking one last.
   function sortedUnits() {
-    return S.units.slice().sort((a, b) => (a.position || 0) - (b.position || 0) || a.name.localeCompare(b.name));
+    return S.units.slice().sort((a, b) =>
+      compareVals(apartment(a.apartment) || null, apartment(b.apartment) || null) || a.name.localeCompare(b.name));
   }
   function peopleOfUnit(id) { return S.members.filter((m) => m.billing_unit_id === id); }
   // An apartment's owners and number come from the people tied to it, so an
@@ -2391,13 +2444,27 @@
       tile("stat-blue", moving, "Processing") + tile("stat-green", paid, "Paid in " + year);
   }
 
+  const unitSort = { key: null, dir: 1 };
+  function autopayLabel(u) {
+    return u.pm_id ? (u.autopay ? u.pm_label || "On" : "Off, " + (u.pm_label || "bank linked")) : "Off";
+  }
   function renderUnits() {
     const monthly = new Set(S.plans.filter((p) => p.active !== false && p.frequency === "monthly" && planNextDue(p)).map((p) => p.id));
-    $("unit-tbody").innerHTML = sortedUnits().map((u) => {
-      const each = S.planAmounts.filter((a) => a.unit_id === u.id && monthly.has(a.plan_id)).reduce((n, a) => n + a.amount_cents, 0);
+    const rows = sortedUnits().map((u) => {
       const owed = S.invoices.filter((i) => i.unit_id === u.id && i.status === "open");
+      return { u, owed,
+        each: S.planAmounts.filter((a) => a.unit_id === u.id && monthly.has(a.plan_id)).reduce((n, a) => n + a.amount_cents, 0),
+        balance: owed.reduce((n, i) => n + i.amount_cents, 0) };
+    });
+    sortRows(rows, unitSort, {
+      apt: (r) => apartment(r.u.apartment) || null,
+      each: (r) => r.each || null,
+      balance: (r) => r.balance,
+      autopay: (r) => autopayLabel(r.u),
+    });
+    markSort($("unit-table"), unitSort);
+    $("unit-tbody").innerHTML = rows.map(({ u, owed, each, balance }) => {
       const late = owed.some((i) => invoiceState(i) === "pastdue");
-      const balance = owed.reduce((n, i) => n + i.amount_cents, 0);
       const label = unitLabel(u);
       const logins = peopleOfUnit(u.id).filter((m) => m.email).length;
       return '<tr class="' + (late ? "row-overdue" : "row-plain") + '" data-unit="' + u.id + '">' +
@@ -2407,16 +2474,26 @@
         '<td class="t-num">' + (each ? esc(fmtCents(each)) : "") + "</td>" +
         '<td class="t-num' + (late ? " due-overdue" : "") + '">' +
           (late ? '<span class="visually-hidden">Past due </span>' : "") + esc(fmtCents(balance)) + "</td>" +
-        "<td>" + (u.pm_id ? (u.autopay ? esc(u.pm_label || "On") : "Off, " + esc(u.pm_label || "bank linked")) : "Off") + "</td></tr>";
+        "<td>" + esc(autopayLabel(u)) + "</td></tr>";
     }).join("");
   }
 
+  const invoiceSort = { key: null, dir: 1 };
+  const INVOICE_RANK = { pastdue: 0, open: 1, processing: 2, paid: 3, void: 4 };
   function renderInvoices() {
     const f = $("invoice-filter").value;
     let rows = S.invoices.filter((i) =>
       f === "all" ? true : f === "unpaid" ? (i.status === "open" || i.status === "processing") : i.status === f);
     rows.sort((a, b) => f === "unpaid" ? a.due_date.localeCompare(b.due_date) || a.number - b.number
       : b.due_date.localeCompare(a.due_date) || b.number - a.number);
+    sortRows(rows, invoiceSort, {
+      number: (i) => Number(i.number),
+      apt: (i) => { const u = unitById(i.unit_id); return u ? apartment(u.apartment) || u.name : null; },
+      due: (i) => i.due_date || null,
+      amount: (i) => i.amount_cents,
+      status: (i) => INVOICE_RANK[invoiceState(i)],
+    });
+    markSort($("invoice-table"), invoiceSort);
     $("invoice-tbody").innerHTML = rows.map((i) => {
       const u = unitById(i.unit_id);
       const st = invoiceState(i);
@@ -3097,13 +3174,10 @@
     if (open) $("filter-status").focus();
   });
 
-  document.querySelectorAll("#task-table th[data-sort] button").forEach((b) =>
-    b.addEventListener("click", () => {
-      const key = b.parentElement.dataset.sort;
-      if (taskSort.key === key) taskSort.dir = -taskSort.dir;
-      else { taskSort.key = key; taskSort.dir = 1; }
-      renderTaskTable();
-    }));
+  onSortClick($("task-table"), () => taskSort, renderTaskTable);
+  onSortClick($("unit-table"), () => unitSort, renderUnits);
+  onSortClick($("invoice-table"), () => invoiceSort, renderInvoices);
+  onSortClick($("schedule-list"), (table) => scheduleSort(table.dataset.sortTable), renderSchedules);
 
   ["task-search", "filter-status", "filter-category", "filter-assignee"].forEach((id) =>
     $(id).addEventListener("input", renderTaskTable));

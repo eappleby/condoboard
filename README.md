@@ -75,7 +75,8 @@ sample data and nothing is saved.
   site address.
 * **Billing.** What every apartment owes, with four counters on top and
   the rest on its own tabs: Apartments, Invoices, Repeating charges and
-  Settings. Repeating charges, such as the
+  Settings. Apartments list by number. Every table on the site sorts by
+  clicking a column heading. Repeating charges, such as the
   monthly common charges, become invoices on their own. Each has an amount
   per apartment, a next due date, payment terms (on the due date, or Net
   5, 10, 15 or 30, which is how many days ahead the invoice goes out) and

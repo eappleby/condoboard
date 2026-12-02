@@ -208,7 +208,8 @@ by Evan's rule that billing follows what is editable on the site:
 member updates it, and the emails and Stripe read it. `syncUnit()` in
 `app.js` applies the same rule to the page's copy after a person is saved
 or removed. Keep the two alike. With nobody tied, an apartment keeps what
-it had. The apartment's dialog therefore has no name or number of its own,
+it had. `sortedUnits()` lists apartments by number everywhere, with any lacking
+one last. The apartment's dialog therefore has no name or number of its own,
 only its people, with Edit to open one on the People tab. The migration of
 2026-12-02 made a person of everyone named in an apartment: Ali by his
 existing record, Oscar Bastidas as a resident of 5, and Nancy as a
@@ -534,10 +535,21 @@ mark there. It is an inline SVG, in keeping with the no emoji rule. Evan
 also asked for it to be small, so at 30px tall it is the one control below
 the 44px target. Do not grow it back.
 
-Headings sort the table. `taskSort` holds the key and direction, `SORT_VALUE`
-maps a key to a row value, empty values always sort last, and `aria-sort` on
-the `th` drives the arrow. With no key the default order applies: open items
-by due date, then done ones.
+Headings sort every table: Responsibilities, Billing's Apartments and
+Invoices, and each schedule. A heading is a `th[data-sort]` holding a
+button. `sortRows(rows, sort, values)` sorts by the state's key and
+direction, `markSort()` sets `aria-sort` on the headings, which drives the
+arrow, and `onSortClick()` binds the headings by delegation and puts focus
+back on a heading when the render rebuilt its table. `compareVals()` puts
+empty values last either way and reads numbers inside strings as numbers,
+so Apt 2 comes before Apt 10. Rows arrive in the table's usual order and
+the sort is stable, so ties keep it. The states are `taskSort`, `unitSort`,
+`invoiceSort` and one per schedule from `scheduleSort(id)`. With no key a
+table keeps its usual order: for tasks, open items by due date, then done
+ones; for a schedule, the order set by dragging, since a heading only
+changes the view. A yearly schedule period sorts by where it falls this
+year. In a number column the arrow sits left of the label so the label
+lines up with the figures.
 
 Cards are kept short, by Evan's choice, with the rest in the dialog a card
 opens. A vendor card is company, service, website and the primary contact's
@@ -748,7 +760,7 @@ filter view including which of the badge and done button show, reassigning
 a role and checking the member's list follows, moving a member to resident
 vacating their roles, the reminder box on a responsibility, the password
 field and its eye button, links add and remove, the Filter button and its
-filters, sorting by each heading in both directions, Escape closing a
+filters, sorting by each heading in both directions on every table, Escape closing a
 dialog, the Notifications tab, the Billing tab as the banking holder, as
 `?as=board` and as `?as=owner` (its four tabs by mouse, keyboard and
 address, add, edit, void and record a payment on an

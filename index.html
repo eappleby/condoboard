@@ -190,10 +190,10 @@
           <table class="table" id="unit-table">
             <thead>
               <tr>
-                <th scope="col">Apartment</th>
-                <th scope="col" class="t-num">Each month</th>
-                <th scope="col" class="t-num">Balance</th>
-                <th scope="col">Autopay</th>
+                <th scope="col" data-sort="apt" aria-sort="none"><button type="button">Apartment</button></th>
+                <th scope="col" class="t-num" data-sort="each" aria-sort="none"><button type="button">Each month</button></th>
+                <th scope="col" class="t-num" data-sort="balance" aria-sort="none"><button type="button">Balance</button></th>
+                <th scope="col" data-sort="autopay" aria-sort="none"><button type="button">Autopay</button></th>
               </tr>
             </thead>
             <tbody id="unit-tbody"></tbody>
@@ -218,11 +218,11 @@
           <table class="table" id="invoice-table">
             <thead>
               <tr>
-                <th scope="col">Invoice</th>
-                <th scope="col">Apartment</th>
-                <th scope="col">Due</th>
-                <th scope="col" class="t-num">Amount</th>
-                <th scope="col">Status</th>
+                <th scope="col" data-sort="number" aria-sort="none"><button type="button">Invoice</button></th>
+                <th scope="col" data-sort="apt" aria-sort="none"><button type="button">Apartment</button></th>
+                <th scope="col" data-sort="due" aria-sort="none"><button type="button">Due</button></th>
+                <th scope="col" class="t-num" data-sort="amount" aria-sort="none"><button type="button">Amount</button></th>
+                <th scope="col" data-sort="status" aria-sort="none"><button type="button">Status</button></th>
               </tr>
             </thead>
             <tbody id="invoice-tbody"></tbody>
