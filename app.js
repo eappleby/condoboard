@@ -2110,7 +2110,7 @@
   }
   function peopleOfUnit(id) { return S.members.filter((m) => m.billing_unit_id === id); }
   // An apartment's owners and number come from the people tied to it, so an
-  // edit on the Board tab shows here. The database does the same for its own
+  // edit on the People tab shows here. The database does the same for its own
   // copy, through billing_sync_unit(), which the emails read. Keep the two
   // rules alike: names sorted and joined with a slash, and the lowest
   // apartment number among them. With nobody tied, an apartment keeps what
@@ -2533,7 +2533,7 @@
     $("unit-modal-title").textContent = unitLabel(u);
     $("uf-id").value = u.id;
     // The people tied to it first. Their names and apartment numbers are
-    // edited on the Board tab, which Edit opens.
+    // edited on the People tab, which Edit opens.
     const mine = (m) => (m.billing_unit_id === u.id ? 0 : 1);
     const people = S.members.slice().sort((a, b) => mine(a) - mine(b) || a.name.localeCompare(b.name));
     $("uf-people").innerHTML = people.map((m) => {
@@ -2573,7 +2573,7 @@
           on_board: false, lives_here: $("uf-new-lives").checked, billing_unit_id: u.id }));
       }
       if (newEmail) {
-        // Someone already on the Board tab with that email is tied to the
+        // Someone already on the People tab with that email is tied to the
         // apartment. Otherwise they are added as a resident.
         const known = S.members.find((m) => emailKey(m) === newEmail.toLowerCase());
         if (known) {
@@ -2972,7 +2972,8 @@
     });
     VIEWS.forEach((v) => { $("view-" + v).hidden = v !== name; });
     // Keep the address in step so a tab can be linked to and reloaded.
-    const tag = name !== "billing" ? name : ownerView() ? "mine"
+    // The People tab is still "board" inside, its name before 2026-12-02.
+    const tag = name === "board" ? "people" : name !== "billing" ? name : ownerView() ? "mine"
       : billTab === "units" ? "billing" : "billing/" + billTab;
     try { history.replaceState(null, "", "#" + tag); } catch (e) { /* file:// in some browsers */ }
   }
@@ -2990,8 +2991,10 @@
     invoice: ["billing", (id) => S.invoices.find((y) => y.id === id), (x) => { setBillTab("invoices"); openInvoiceModal(x); }],
   };
   function route() {
-    const [kind, id] = decodeURIComponent(location.hash.replace(/^#/, "")).split("/");
+    let [kind, id] = decodeURIComponent(location.hash.replace(/^#/, "")).split("/");
     if (!kind) return;
+    // "#board" was the People tab's address, and old links still use it.
+    if (kind === "people") kind = "board";
     // "#mine" is a person's own apartment: the owner's view for a board
     // member who has one, and the only page there is for an owner.
     if (kind === "mine") { if (canSwitch()) setOwnerView(true); else showView("billing"); return; }

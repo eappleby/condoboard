@@ -128,12 +128,12 @@ new owner type means a column on `links`, a branch in `linksFor()`, and the
 new key in the row built by `saveLinks()`.
 
 `board_members` holds everyone. `on_board` false makes a person a resident:
-shown in the Residents group on the Board tab, offered on schedule rows, but
+shown in the Residents group on the People tab, offered on schedule rows, but
 never in the role holder select or the Responsibilities person filter.
 `boardMembers()` and `onBoard()` are the filters. Turning someone into a
 resident vacates their roles. `lives_here` false, for someone off the
 board, makes them a non-resident owner: the Non-resident owners group on
-the Board tab, never offered on a schedule row, and the person dialog's
+the People tab, never offered on a schedule row, and the person dialog's
 title says so. `livesHere()` is the filter, and a board member always
 counts as living here. Evan asked for this on 2026-12-02 for Nancy Capozza,
 who owns an apartment but does not live in the building.
@@ -209,7 +209,7 @@ member updates it, and the emails and Stripe read it. `syncUnit()` in
 `app.js` applies the same rule to the page's copy after a person is saved
 or removed. Keep the two alike. With nobody tied, an apartment keeps what
 it had. The apartment's dialog therefore has no name or number of its own,
-only its people, with Edit to open one on the Board tab. The migration of
+only its people, with Edit to open one on the People tab. The migration of
 2026-12-02 made a person of everyone named in an apartment: Ali by his
 existing record, Oscar Bastidas as a resident of 5, and Nancy as a
 non-resident owner with no apartment number yet. `billing_plans` is a repeating charge and
@@ -499,7 +499,7 @@ through to the sidebar when no dialog is open. The sidebar is unhidden
 before the `open` class is added on the next frame, otherwise the slide in
 animation does not run.
 
-## Responsibilities toolbar and Board tab
+## Responsibilities toolbar and People tab
 
 The toolbar row is search, the Filter button, then Add responsibility pushed
 to the right. The three filter selects sit in `#filter-panel`, hidden until
@@ -546,9 +546,13 @@ fixture card is the swatch, name, brand and number. Do not add lines back.
 Since document chips are no longer on cards, each saved row in the document
 editor has an Open link.
 
-The Board tab has a Roles grid, a Members grid and, when there are any, a
-Residents grid. Add resident and Add member open the same dialog with the
-"On the board" box unticked or ticked, and the title follows the box. A role
+The People tab, renamed from Board by Evan on 2026-12-02 because it holds
+residents and owners as well, has a Roles grid, a Board members grid and,
+when there are any, Residents and Non-resident owners grids. Inside it is
+still `board`: `data-tab`, `#view-board`, `renderMembers()`. Its address is
+`#people`, and `route()` still takes `#board` for older links. Add resident
+and Add board member open the same dialog with the "On the board" box
+unticked or ticked, and the title follows the box. A role
 card is the role and its holder, and opens the role modal. A person tile is
 the picture, name, apartment, email and phone, with no role and no count.
 It is a `div`, not a button, because the email and phone are links: the

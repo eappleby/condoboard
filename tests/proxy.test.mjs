@@ -115,7 +115,7 @@ test("an owner reaches the billing function and nothing else", async () => {
 test("a login that is nobody's is refused, and cannot claim to be someone", async () => {
   let [status, text] = await call("stranger@x.com", "GET", "rest/v1/vendors");
   assert.equal(status, 403);
-  assert.match(text, /stranger@x\.com is not on the Board tab/);
+  assert.match(text, /stranger@x\.com is not on the People tab/);
   assert.equal((await call("tenant@x.com", "GET", "functions/v1/billing/me"))[0], 403);
   await call("ali@x.com", "GET", "functions/v1/billing/me", { headers: { "x-372-email": "evan@x.com", "x-372-admin": "1", apikey: "mine", Authorization: "Bearer mine" } });
   assert.equal(upstream[0].headers["x-372-email"], "ali@x.com");

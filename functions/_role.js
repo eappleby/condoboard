@@ -2,7 +2,7 @@
 //
 // Cloudflare Access says who someone is. This says what they are:
 //
-//   board    on the Board tab with "On the board" ticked. Reads everything.
+//   board    on the People tab with "On the board" ticked. Reads everything.
 //   manager  the board member who holds the banking responsibility named on
 //            the Billing tab. The only one who may change billing.
 //   owner    tied to an apartment on the Billing tab but not on the board.
@@ -14,7 +14,7 @@
 // Environment variables, set on the Pages project:
 //   ADMIN_EMAILS   optional. Comma separated emails that always count as on
 //                  the board, so a mismatch between an Access email and the
-//                  Board tab cannot lock the site. They manage billing only
+//                  People tab cannot lock the site. They manage billing only
 //                  while nobody holds the banking responsibility.
 
 const TTL = 30 * 1000;
@@ -69,7 +69,7 @@ export async function whoami(env, email) {
     managerChanged: (row.manager_id || null) !== (row.notified_manager_id || null),
   };
   if (!who.board && !who.owner) {
-    who.reason = key + " is not on the Board tab and is not tied to an apartment on the Billing tab. " +
+    who.reason = key + " is not on the People tab and is not tied to an apartment on the Billing tab. " +
       "Ask a board member to add this email.";
   }
   cache.set(key, { at: Date.now(), who });

@@ -81,7 +81,7 @@ sample data and nothing is saved.
   5, 10, 15 or 30, which is how many days ahead the invoice goes out) and
   an optional yearly increase. One time invoices are added by hand. New
   due dates start on the 1st of next month. An apartment's owners and
-  number are the people tied to it on the Board tab, so editing someone
+  number are the people tied to it on the People tab, so editing someone
   there updates billing and its emails. An owner links a bank account once for autopay, or pays an invoice
   by bank or by card. Any board member can see all of it. Only the person
   who holds the banking responsibility can change it. See Billing below.
@@ -90,7 +90,7 @@ sample data and nothing is saved.
   switches there between Board member and Apartment owner, and the second
   is exactly what an owner who is not on the board sees. Sign out is under
   it.
-* **Board.** Roles, members and residents. A responsibility is assigned to a
+* **People.** Roles, board members, residents and non-resident owners. A responsibility is assigned to a
   role such as Treasurer, and a role is held by a member, so a change of
   board only means changing who holds each role. Residents are people in the
   building who are not on the board. They cannot hold roles but can be put
@@ -292,16 +292,16 @@ project instead, which is Cloudflare's documented route.
 bottom of the slide out menu, ends the Access session.
 
 Access says who someone is. What they may do comes from their email on the
-Board tab:
+People tab:
 
 | Who | How the site knows | What they reach |
 | --- | --- | --- |
-| Board member | on the Board tab with On the board ticked | everything, but billing is read only |
+| Board member | on the People tab with On the board ticked | everything, but billing is read only |
 | Banking holder | the board member who holds the role of the responsibility chosen on the Billing tab | the same, and may change billing |
 | Owner | not on the board, and ticked on an apartment on the Billing tab | that apartment's billing and nothing else |
 | Anyone else | | nothing, even with an Access login |
 
-The email someone signs in with must match their email on the Board tab.
+The email someone signs in with must match their email on the People tab.
 `ADMIN_EMAILS` always count as on the board, so you can fix a mismatch from
 inside the site. They can change billing only while nobody holds the
 banking responsibility.
@@ -354,9 +354,9 @@ headers fails with "Failed to fetch" even though the function is live.
 Do this in Stripe's test mode first, then go live.
 
 1. Before pushing the code, do two things, because the new proxy refuses
-   anyone whose sign in email is not on the Board tab. Add your own email
+   anyone whose sign in email is not on the People tab. Add your own email
    as `ADMIN_EMAILS` on the Pages project, and check that each board
-   member's email on the Board tab is the one they sign in with.
+   member's email on the People tab is the one they sign in with.
 2. Apply the migration with `supabase db push`, then push the code. The
    migration adds the six apartments and the monthly common charges, first
    due January 10, 2027, with a 2.2% increase on February 1 each year. If
@@ -365,9 +365,9 @@ Do this in Stripe's test mode first, then go live.
 3. On the Billing tab, under Settings, choose the responsibility whose
    holder manages billing, and save.
 4. On the Billing tab, under Apartments, open each apartment and tick its
-   owners. Edit beside a person opens them on the Board tab, where their
+   owners. Edit beside a person opens them on the People tab, where their
    name, apartment number and email are kept. For an owner who is not on
-   the Board tab yet, enter them under Add a person, and untick Lives in
+   the People tab yet, enter them under Add a person, and untick Lives in
    the building for an owner who lives elsewhere. Only owners with an email
    can sign in.
 5. In Cloudflare Access, add those owners' emails to the `372 12th`
@@ -482,7 +482,7 @@ table the app reads, update the matching field names in `app.js`.
 ## Security
 
 With Access, the proxy and the lockdown in place, only people on the Access
-list who are also on the Board tab or tied to an apartment can reach
+list who are also on the People tab or tied to an apartment can reach
 anything, and only the Pages Functions and the two Edge Functions hold the
 service key. The mute page is the one public page, and it can only switch
 off the one reminder its link names. The billing function's webhook is open
