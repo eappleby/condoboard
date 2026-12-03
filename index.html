@@ -177,13 +177,15 @@
       <p class="empty-note" id="billing-note" hidden></p>
       <div id="billing-mine" hidden></div>
       <div id="billing-board" hidden>
+        <div id="billing-unit" hidden></div>
+        <div id="billing-main">
         <div class="stats stats-4" id="billing-stats"></div>
 
         <div class="subtabs" id="billing-tabs" role="tablist" aria-label="Billing">
           <button type="button" class="subtab" role="tab" id="bill-tab-units" data-bill-tab="units" aria-controls="bill-panel-units" aria-selected="true">Apartments</button>
           <button type="button" class="subtab" role="tab" id="bill-tab-invoices" data-bill-tab="invoices" aria-controls="bill-panel-invoices" aria-selected="false" tabindex="-1">Invoices</button>
           <button type="button" class="subtab" role="tab" id="bill-tab-payments" data-bill-tab="payments" aria-controls="bill-panel-payments" aria-selected="false" tabindex="-1">Payments</button>
-          <button type="button" class="subtab" role="tab" id="bill-tab-plans" data-bill-tab="plans" aria-controls="bill-panel-plans" aria-selected="false" tabindex="-1">Repeating charges</button>
+          <button type="button" class="subtab" role="tab" id="bill-tab-plans" data-bill-tab="plans" aria-controls="bill-panel-plans" aria-selected="false" tabindex="-1">Recurring charges</button>
           <button type="button" class="subtab" role="tab" id="bill-tab-settings" data-bill-tab="settings" aria-controls="bill-panel-settings" aria-selected="false" tabindex="-1">Settings</button>
         </div>
 
@@ -246,20 +248,6 @@
         </div>
 
         <div class="subpanel" id="bill-panel-payments" role="tabpanel" aria-labelledby="bill-tab-payments" hidden>
-        <div class="table-wrap">
-          <table class="table table-totals" id="paid-table">
-            <thead>
-              <tr>
-                <th scope="col" data-sort="apt" aria-sort="none"><button type="button">Apartment</button></th>
-                <th scope="col" data-sort="owners" aria-sort="none"><button type="button">Owners</button></th>
-                <th scope="col" class="t-num" data-sort="year" aria-sort="none"><button type="button" id="paid-year-head">Paid this year</button></th>
-                <th scope="col" class="t-num" data-sort="all" aria-sort="none"><button type="button">Paid in all</button></th>
-              </tr>
-            </thead>
-            <tbody id="paid-tbody"></tbody>
-            <tfoot id="paid-tfoot"></tfoot>
-          </table>
-        </div>
         <div class="toolbar bill-toolbar">
           <label class="field">
             <span class="visually-hidden">Filter payments by apartment</span>
@@ -291,9 +279,25 @@
 
         <div class="subpanel" id="bill-panel-plans" role="tabpanel" aria-labelledby="bill-tab-plans" hidden>
         <div class="section-head manager-only">
-          <button type="button" class="btn btn-primary" id="btn-new-plan">Add repeating charge</button>
+          <button type="button" class="btn btn-primary" id="btn-new-plan">Add recurring charge</button>
         </div>
-        <div class="card-grid" id="plan-grid"></div>
+        <div class="table-wrap">
+          <table class="table" id="plan-table">
+            <thead>
+              <tr>
+                <th scope="col" data-sort="name" aria-sort="none"><button type="button">Charge</button></th>
+                <th scope="col" data-sort="frequency" aria-sort="none"><button type="button">Repeats</button></th>
+                <th scope="col" data-sort="terms" aria-sort="none"><button type="button">Terms</button></th>
+                <th scope="col" data-sort="next" aria-sort="none"><button type="button">Next due</button></th>
+                <th scope="col" class="t-num" data-sort="total" aria-sort="none"><button type="button">Each time</button></th>
+                <th scope="col" data-sort="increase" aria-sort="none"><button type="button">Yearly increase</button></th>
+                <th scope="col" data-sort="status" aria-sort="none"><button type="button">Status</button></th>
+              </tr>
+            </thead>
+            <tbody id="plan-tbody"></tbody>
+          </table>
+        </div>
+        <p class="empty-note" id="plan-empty" hidden>No recurring charges yet.</p>
         </div>
 
         <div class="subpanel" id="bill-panel-settings" role="tabpanel" aria-labelledby="bill-tab-settings" hidden>
@@ -326,6 +330,7 @@
             </div>
           </fieldset>
         </form>
+        </div>
         </div>
       </div>
     </section>
@@ -877,30 +882,6 @@
     </div>
   </div>
 
-  <!-- ============ APARTMENT MODAL ============ -->
-  <div class="modal-backdrop" id="unit-modal" role="dialog" aria-modal="true" aria-labelledby="unit-modal-title" hidden>
-    <div class="modal modal-sm">
-      <div class="modal-head">
-        <h2 id="unit-modal-title">Apartment</h2>
-        <button class="btn-close" data-close="unit-modal" aria-label="Close">Close</button>
-      </div>
-      <form id="unit-form" class="modal-body">
-        <input type="hidden" id="uf-id">
-        <fieldset class="links-fieldset">
-          <legend>Owners</legend>
-          <div id="uf-people" class="check-list"></div>
-          <p class="hint">Each person also has to be on the Cloudflare Access policy before they can sign in.</p>
-        </fieldset>
-        <p class="hint" id="uf-bank"></p>
-        <div class="modal-actions">
-          <span class="spacer"></span>
-          <button type="button" class="btn" data-close="unit-modal">Cancel</button>
-          <button type="submit" class="btn btn-primary manager-only">Save</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
   <!-- ============ INVOICE MODAL ============ -->
   <div class="modal-backdrop" id="mine-invoice-modal" role="dialog" aria-modal="true" aria-labelledby="mine-invoice-title" hidden>
     <div class="modal">
@@ -920,7 +901,8 @@
       </div>
       <form id="invoice-form" class="modal-body">
         <input type="hidden" id="if-id">
-        <p class="bill-line" id="if-summary" hidden></p>
+        <dl class="receipt" id="if-view" hidden></dl>
+        <div id="if-fields">
         <div class="field-row">
           <label class="field">
             <span>For <span class="req">(required)</span></span>
@@ -938,8 +920,8 @@
         <fieldset class="links-fieldset" id="if-units-field">
           <legend>Amount for each apartment</legend>
           <div id="if-units" class="amount-list"></div>
-          <p class="hint">Leave an apartment empty to leave it out.</p>
         </fieldset>
+        </div>
         <div id="if-payments"></div>
         <div class="field-row manager-only" id="if-record" hidden>
           <label class="field">
@@ -953,18 +935,18 @@
           <button type="button" class="btn manager-only" id="if-send" hidden>Email it</button>
           <button type="button" class="btn manager-only" id="if-charge" hidden>Debit the bank now</button>
           <span class="spacer"></span>
-          <button type="button" class="btn" data-close="invoice-modal">Cancel</button>
+          <button type="button" class="btn manager-only" id="if-edit" hidden>Edit</button>
           <button type="submit" class="btn btn-primary manager-only" id="if-save">Save</button>
         </div>
       </form>
     </div>
   </div>
 
-  <!-- ============ REPEATING CHARGE MODAL ============ -->
+  <!-- ============ RECURRING CHARGE MODAL ============ -->
   <div class="modal-backdrop" id="plan-modal" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title" hidden>
     <div class="modal">
       <div class="modal-head">
-        <h2 id="plan-modal-title">Add repeating charge</h2>
+        <h2 id="plan-modal-title">Add recurring charge</h2>
         <button class="btn-close" data-close="plan-modal" aria-label="Close">Close</button>
       </div>
       <form id="plan-form" class="modal-body">
@@ -1016,16 +998,18 @@
         <fieldset class="links-fieldset">
           <legend>Amount for each apartment</legend>
           <div id="pf-units" class="amount-list"></div>
-          <p class="hint">Leave an apartment empty to leave it out.</p>
         </fieldset>
-        <label class="checkbox-row check-field">
-          <input type="checkbox" id="pf-active">
-          <span>Active</span>
+        <label class="field field-narrow" id="pf-status-field">
+          <span>Status</span>
+          <select class="input" id="pf-status">
+            <option value="active">Active</option>
+            <option value="paused">Paused</option>
+          </select>
         </label>
         <div class="modal-actions">
           <button type="button" class="btn btn-danger manager-only" id="pf-delete" hidden>Delete</button>
+          <button type="button" class="btn manager-only" id="pf-pause" hidden>Pause</button>
           <span class="spacer"></span>
-          <button type="button" class="btn" data-close="plan-modal">Cancel</button>
           <button type="submit" class="btn btn-primary manager-only">Save</button>
         </div>
       </form>

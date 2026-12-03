@@ -74,12 +74,13 @@ sample data and nothing is saved.
   (see Logins), because until then the database is open to anyone with the
   site address.
 * **Billing.** What every apartment owes, with four counters on top and
-  the rest on its own tabs: Apartments, Invoices, Payments, Repeating
-  charges and Settings. Apartments list by number. Invoices filter by
-  status, apartment and year, with a search. Payments shows what each
-  apartment has paid this year and in all, then every payment, filtered by
-  apartment and year and downloadable as a CSV file. Every table on the site sorts by
-  clicking a column heading. Repeating charges, such as the
+  the rest on its own tabs: Apartments, Invoices, Payments, Recurring
+  charges and Settings. Apartments list by number, and each opens its own
+  page with its members, bank account, invoices and totals. Invoices
+  filter by status, apartment and year, with a search, and each opens as
+  text with Edit while it is open. Payments lists every payment, filtered
+  by apartment and year and downloadable as a CSV file. Every table on
+  the site sorts by clicking a column heading. Recurring charges, such as the
   monthly common charges, become invoices on their own. Each has an amount
   per apartment, a next due date, payment terms (on the due date, or Net
   5, 10, 15 or 30, which is how many days ahead the invoice goes out) and
@@ -94,7 +95,7 @@ sample data and nothing is saved.
   knows who has signed in it shows only Loading, so nobody sees tabs that
   are not theirs. Invoices lists every invoice, and each opens with its
   dates and payments and a Print button for the owner's records. Payments
-  lists every payment and downloads as a CSV file. Yearly totals shows
+  lists every payment and downloads as a CSV file. Totals shows
   what reached the building and the card fees for each year. Account links a bank for
   autopay or removes it, changes the owner's own name and phone, and lists
   any other owners and the billing contact, who is the banking holder. The
@@ -388,7 +389,8 @@ Do this in Stripe's test mode first, then go live.
 4. Add any owner who is not there yet on the People tab, with Add
    resident or owner. Untick Lives in the building for an owner who lives
    elsewhere. Then, on the Billing tab under Apartments, open each
-   apartment and tick its owners. Only owners with an email can sign in.
+   apartment and tick its owners on its Members tab. Only owners with an
+   email can sign in.
 5. In Cloudflare Access, add those owners' emails to the `372 12th`
    application's policy.
 6. In Stripe, switch to test mode. Under Settings, Payments, Payment
@@ -437,7 +439,13 @@ Do this in Stripe's test mode first, then go live.
 
 To go live:
 
-1. Clear what the test left behind, in the SQL Editor. Test customers and
+1. Make sure the latest code is pushed and both functions are deployed:
+   `supabase functions deploy billing --no-verify-jwt` and
+   `supabase functions deploy send-reminders`.
+2. In Stripe, finish activating the account: the business details, the
+   building's bank account for payouts, and the statement descriptor owners
+   will see on their bank statements, such as `372 12TH CONDO`.
+3. Clear what the test left behind, in the SQL Editor. Test customers and
    banks do not exist in live mode.
 
    ```sql
@@ -448,12 +456,19 @@ To go live:
      pm_label = null, pm_mandate = null, autopay = false;
    ```
 
-2. In Stripe, leave test mode. Turn on ACH Direct Debit there too, add the
-   same webhook endpoint, and set the live secret key and the live signing
-   secret with the two `supabase secrets set` commands above.
-3. Ask each owner to sign in and press Set up autopay.
-4. Stop the recurring payments in Bill.com before the first due date here.
-5. On the Billing tab, under Settings, set Billing to On.
+4. In Stripe, leave test mode. Turn on ACH Direct Debit there too, add the
+   same webhook endpoint with the same events and API version, and set the
+   live secret key and the live signing secret with the two
+   `supabase secrets set` commands above.
+5. Check every apartment: its owners ticked on its Members tab, each
+   with an email on the People tab, and each email on the Cloudflare Access
+   policy.
+6. Under Recurring charges, open Common charges, check the amounts and the
+   next due date, and press Resume.
+7. Under Settings, set Billing to On, before the first invoice is due to go
+   out. With Net 10 and a due date of January 10, that is December 31.
+8. Ask each owner to sign in and press Set up autopay on the Account tab.
+9. Stop the recurring payments in Bill.com before the first due date here.
 
 How billing behaves:
 

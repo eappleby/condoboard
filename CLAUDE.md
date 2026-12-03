@@ -205,11 +205,11 @@ reinterpretation:
 **Tables.** `billing_units` is one row per apartment, with Stripe's
 customer id and the linked bank as `pm_id`, `pm_label` and `pm_mandate`.
 Only the owner sees the bank's name. The board's Apartments table and the
-apartment's dialog say only whether autopay is on, through
+apartment's page say only whether autopay is on, through
 `autopayLabel()`, by Evan's choice on 2026-12-02, as a green On or grey
 Off pill so it stands out.
-People are tied to an apartment by `board_members.billing_unit_id`, set from
-the apartment's dialog. An apartment's owners and number are its people,
+People are tied to an apartment by `board_members.billing_unit_id`, set on
+the Members tab of the apartment's page. An apartment's owners and number are its people,
 by Evan's rule that billing follows what is editable on the site:
 `billing_units.name` is their names sorted and joined with " / ", and
 `apartment` the lowest of their apartment numbers. The trigger
@@ -219,7 +219,7 @@ member updates it, and the emails and Stripe read it. `syncUnit()` in
 `app.js` applies the same rule to the page's copy after a person is saved
 or removed. Keep the two alike. With nobody tied, an apartment keeps what
 it had. `sortedUnits()` lists apartments by number everywhere, with any lacking
-one last. The apartment's dialog therefore has no name or number of its own,
+one last. The apartment's page therefore has no name or number to edit,
 only tick boxes for its people. The migration of
 2026-12-02 made a person of everyone named in an apartment: Ali by his
 existing record, Oscar Bastidas as a resident of 5, and Nancy as a
@@ -315,17 +315,40 @@ since Stripe's bank fee is capped per payment.
 
 **The site.** `renderBilling()` draws one of two views, never both. The
 board's view is the counters and, under them, five tabs: Apartments,
-Invoices, Payments, Repeating charges and Settings. Evan asked for the tabs
+Invoices, Payments, Recurring charges and Settings. Evan asked for the tabs
 on 2026-12-01, because one long page was hard to manage. Invoices filters
 by status, apartment and year due, and searches the description, number,
 apartment and owners, all at once, in `renderInvoices()`. Payments, from
-`renderBoardPayments()` and asked for on 2026-12-02, is what each
-apartment has paid this year and in all, with a Total row, then every
-payment, filtered by apartment and year, with Download CSV. Totals count
-succeeded payments only and leave card fees out, since owners pay those
-to Stripe on top. A row of totals filters the payments to that apartment,
-and a payment opens its invoice. `fillBillFilters()` rebuilds the
-apartment and year selects from the data, keeping what was chosen.
+`renderBoardPayments()`, is every payment, filtered by apartment and year,
+with Download CSV, and a payment opens its invoice. Evan removed its table
+of totals: each apartment's totals are on its own page. `fillBillFilters()`
+rebuilds the apartment and year selects from the data, keeping what was
+chosen. They name apartments by number only, never by owner, so the list
+holds when owners change. Recurring charges, which Evan renamed from
+Repeating charges, is a sortable table, `renderPlans()`. A charge's dialog
+has no Active box: a new charge picks Active or Paused in its Status
+select, and an existing one has Pause or Resume, which saves at once.
+An invoice's dialog opens as text, For, Apartment, Issued, Due, Amount and
+Status, with no boxes and no Cancel button, since Close is there. Edit,
+for the banking holder while the invoice is open, turns it into the form.
+A new invoice opens as the form. Each payment in an invoice's dialog, the
+board's or an owner's, is one line from `paymentLine()`, such as
+"Paid 12/02/2026 (Fee: $0.34)".
+
+**An apartment's page.** Clicking an apartment opens its page in place of
+the list, from `renderUnitPage()`, at `/apartment/<id>` or
+`/apartment/<id>/<tab>`: All apartments to go back, a summary of owners,
+apartment, balance due and paid this year, then Members, Bank account,
+Invoices and Totals. Evan asked for it on 2026-12-02 in place of the
+apartment dialog. Members is tick boxes for the banking holder, with
+anyone tied elsewhere shown in grey as "(now Apt 1)", and a list of names
+for everyone else. People are added and edited on the People tab: Evan
+removed Add a person and Edit from the apartment, so do not bring them
+back. Bank account says whether autopay is on and whether a bank is
+linked, never which. Totals is invoiced and paid by year. `unitPage` and
+`unitTab` hold the place, the Billing tab or any billing sub tab goes
+back to the list, and closing an invoice opened from the page stays on
+it.
 `downloadCsv()` builds both the board's and an owner's file. `setBillTab()` shows
 one panel, `BILL_TABS` names them, and the address carries the tab as
 `/billing/invoices`, with plain `/billing` for Apartments. They are a
@@ -334,8 +357,8 @@ tab in use is a Tab stop. They use `.subtab`, not `.tab`, which
 `showView()` owns. Put a new billing section on a tab of its own, not under
 another one. The owner's view is
 `renderMine()`, the signed in person's own apartment from `ME`: a summary
-from `mineSummary()`, then four tabs, Invoices, Payments, Yearly totals
-and Account.
+from `mineSummary()`, then four tabs, Invoices, Payments, Totals and
+Account.
 Evan asked for the tabs on 2026-12-02 and then dropped the Upcoming tab
 for the summary. The summary is a `dl` of four facts: the owners, one to
 a line so no name breaks in the middle, the apartment, the balance due,
@@ -358,7 +381,7 @@ with its payments, the pay buttons while it is open, and Print.
 `printDialog()` marks the dialog `print-target` and the body
 `print-dialog`, and the print stylesheet hides everything else until
 `afterprint`. Payments has Download CSV, built in the browser by
-`downloadPaymentsCsv()`. Yearly totals, from `mineTotals()`, is what
+`downloadPaymentsCsv()`. Totals, from `mineTotals()`, is what
 reached the building each year and the card fees, of succeeded payments
 only, on its own tab by Evan's choice. Account is autopay, its box centred
 on Autopay and the bank's name, the owners from `ME.unit.owners` and the billing contact from
@@ -393,10 +416,7 @@ the menu is the way back, to the tab they left. The address reads `/mine`
 there. `route()` opens it, and leaves
 it for any other address. Stripe sends people back to `/mine`, and the
 emails to owners link to it, while the emails to the board link to
-`/billing`, through `to` in `noteHtml()`. The apartment's dialog ties
-people to it with a tick box per person, and nothing else: Evan removed
-its Add a person fields and Edit buttons on 2026-12-02, since people are
-added and edited on the People tab. Do not bring them back. Forms are locked with `lockForm()` for anyone but the
+`/billing`, through `to` in `noteHtml()`. Forms are locked with `lockForm()` for anyone but the
 holder. `invoiceState()` works out past due from the due date. It is never
 stored. After anything that changes at Stripe, `refreshBilling()` reloads
 the billing tables and `ME`. In demo mode `demoBilling()` stands in for the

@@ -646,6 +646,15 @@ body:not(.is-manager) .manager-only { display: none !important; }
 .bill-line { margin: 0; font-size: 17px; font-weight: 600; }
 .bill-line .muted { font-weight: 400; font-size: 15px; }
 
+/* An apartment's page on the board's Billing tab. */
+#billing-unit > * + * { margin-top: 22px; }
+#billing-unit .subtabs { margin-top: 26px; }
+.btn-back { gap: 6px; }
+.unit-members { display: flex; flex-direction: column; gap: 16px; }
+.unit-facts { margin: 0; display: grid; gap: 14px; }
+.unit-facts > div { display: flex; align-items: center; gap: 16px; }
+.unit-facts dt { flex: 0 0 140px; color: var(--text-soft); }
+.unit-facts dd { margin: 0; font-weight: 600; }
 /* The owner's page: the apartment on top, then its tabs. */
 /* The owner's summary: four facts in a row on a wide screen, two by two
    on a narrow one, and label and value rows on a phone. */
@@ -702,6 +711,9 @@ body:not(.is-manager) .manager-only { display: none !important; }
 }
 .info-wrap:hover .info-tip, .info-btn:focus + .info-tip { display: block; }
 .receipt { margin: 0; display: grid; gap: 10px; }
+.pay-list { list-style: none; margin: 8px 0 0; padding: 0; border-top: 1px solid var(--border); }
+.pay-line { padding: 12px 0; border-bottom: 1px solid var(--border); }
+.pay-line.is-late { color: var(--red); font-weight: 700; }
 .receipt > div { display: flex; gap: 16px; }
 .receipt dt { flex: 0 0 110px; color: var(--text-soft); }
 .receipt dd { margin: 0; }
