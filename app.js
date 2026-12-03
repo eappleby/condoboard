@@ -2092,11 +2092,11 @@
     const view = (as, label) => '<button type="button" class="user-item" role="menuitemradio" data-view-as="' + as +
       '" aria-checked="' + ((as === "owner") === mine) + '">' + TICK + label + "</button>";
     $("user-menu").innerHTML =
-      (who.name || who.email ? '<div class="user-who">' + (who.name ? '<div class="user-name">' + esc(who.name) + "</div>" : "") +
-        (who.email ? '<div class="user-mail">' + esc(who.email) + "</div>" : "") + "</div>" : "") +
+      // The name only: everyone knows their own email.
+      (who.name || who.email ? '<div class="user-who"><div class="user-name">' + esc(who.name || who.email) + "</div></div>" : "") +
       (both ? view("board", "Board member") + view("owner", "Apartment owner") : "") +
-      (signOut ? (both ? '<div class="user-sep" role="separator"></div>' : "") +
-        '<a class="user-item" role="menuitem" href="/cdn-cgi/access/logout">' + TICK + "Sign out</a>" : "");
+      (signOut ? '<div class="user-sep" role="separator"></div>' +
+        '<a class="user-item user-signout" role="menuitem" href="/cdn-cgi/access/logout">Sign out</a>' : "");
   }
   function userMenuOpen() { return !$("user-menu").hidden; }
   function closeUserMenu(refocus) {
@@ -2323,18 +2323,19 @@
 
   // ---------------- my apartment ----------------
   // What an owner sees, and what a board member sees in the owner's view.
-  // The apartment and its balance stay on top, and the rest is on four
-  // tabs. The address carries the tab, as "#mine/payments", so a reload
-  // stays put, and plain "#mine", which the emails link to, is Upcoming.
-  const MINE_TABS = ["upcoming", "invoices", "payments", "account"];
-  const MINE_TAB_LABEL = { upcoming: "Upcoming", invoices: "Invoices", payments: "Payments", account: "Account" };
-  let mineTab = "upcoming";
+  // A summary on top: the owners, the apartment, the balance due with its
+  // pay buttons, and the next payment. Then three tabs. The address carries
+  // the tab, as "/mine/payments", so a reload stays put, and plain "/mine",
+  // which the emails link to, is Invoices.
+  const MINE_TABS = ["invoices", "payments", "account"];
+  const MINE_TAB_LABEL = { invoices: "Invoices", payments: "Payments", account: "Account" };
+  let mineTab = "invoices";
   const mineInvoiceSort = { key: null, dir: 1 };
   const minePaymentSort = { key: null, dir: 1 };
   const PAY_METHOD = { bank: "Bank", card: "Card", manual: "Recorded by the board" };
 
   function setMineTab(name, focus) {
-    mineTab = MINE_TABS.includes(name) ? name : "upcoming";
+    mineTab = MINE_TABS.includes(name) ? name : "invoices";
     MINE_TABS.forEach((t) => {
       const tab = $("mine-tab-" + t);
       if (!tab) return;
@@ -2359,28 +2360,6 @@
   function sortHead(sort, key, label, cls) {
     return '<th scope="col"' + (cls ? ' class="' + cls + '"' : "") + ' data-sort="' + key + '" aria-sort="' +
       (sort.key === key ? (sort.dir > 0 ? "ascending" : "descending") : "none") + '"><button type="button">' + label + "</button></th>";
-  }
-
-  function mineUpcoming(u) {
-    const unpaid = ME.invoices.filter((i) => i.status === "open" || i.status === "processing")
-      .sort((a, b) => a.due_date.localeCompare(b.due_date));
-    const auto = (due) => (u.autopay && due >= todayStr() ? ", by autopay" : "");
-    const row = (i) => {
-      const late = invoiceState(i) === "pastdue";
-      return '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(i.description) + "</div>" +
-        '<div class="bill-when' + (late ? " is-late" : "") + '">Invoice ' + esc(i.number) + ", " +
-        (late ? "past due since " : "due ") + esc(fmtDate(i.due_date)) + (i.status === "open" ? auto(i.due_date) : "") + "</div></div>" +
-        '<div class="bill-amt">' + esc(fmtCents(i.amount_cents)) + "</div>" +
-        '<div class="bill-actions">' + payButtons(i) + "</div></li>";
-    };
-    const next = (ME.upcoming || []).map((c) =>
-      '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(c.description) + "</div>" +
-      '<div class="bill-when">Due ' + esc(fmtDate(c.due_date)) + auto(c.due_date) + "</div></div>" +
-      '<div class="bill-amt">' + esc(fmtCents(c.amount_cents)) + "</div></li>");
-    return (unpaid.length ? '<h3 class="bill-sub">Unpaid</h3><ul class="bill-list">' + unpaid.map(row).join("") + "</ul>" : "") +
-      (next.length ? '<h3 class="bill-sub">Scheduled</h3><ul class="bill-list">' + next.join("") + "</ul>" : "") +
-      (unpaid.length || next.length ? "" : '<p class="empty-note">Nothing due or scheduled.</p>') +
-      (u.bank ? "" : '<div class="bill-auto"><button type="button" class="btn btn-primary" data-bill="setup">Set up autopay</button></div>');
   }
 
   function mineInvoices() {
@@ -2493,6 +2472,49 @@
       "</section>";
   }
 
+  // The open invoices a pay button covers: the oldest first, as many as the
+  // billing function takes in one payment.
+  function payableInvoices() {
+    return ME.invoices.filter((i) => i.status === "open")
+      .sort((a, b) => a.due_date.localeCompare(b.due_date)).slice(0, 10);
+  }
+  // The next payment is the soonest open invoice not yet past due, or else
+  // the next charge a repeating charge will bill.
+  function nextPayment() {
+    const today = todayStr();
+    const inv = ME.invoices.filter((i) => i.status === "open" && i.due_date >= today)
+      .sort((a, b) => a.due_date.localeCompare(b.due_date))[0];
+    if (inv) return { amount_cents: inv.amount_cents, due_date: inv.due_date };
+    return (ME.upcoming || [])[0] || null;
+  }
+  // The summary is a list of four facts. It is a row of four on a wide
+  // screen and a list of label and value rows on a phone, through CSS.
+  function mineSummary(u) {
+    const owed = ME.invoices.filter((i) => i.status === "open");
+    const total = owed.reduce((n, i) => n + i.amount_cents, 0);
+    const late = owed.some((i) => invoiceState(i) === "pastdue");
+    const next = nextPayment();
+    const pay = payableInvoices();
+    const payTotal = pay.reduce((n, i) => n + i.amount_cents, 0);
+    const ids = pay.map((i) => i.id).join(",");
+    const many = (u.owners && u.owners.length > 1) || / \/ /.test(u.name || "");
+    const fact = (label, value, note, cls) => '<div class="sum-item' + (cls ? " " + cls : "") + '"><dt>' + label + "</dt><dd>" +
+      '<span class="sum-value">' + value + "</span>" + (note ? '<span class="sum-note">' + note + "</span>" : "") + "</dd></div>";
+    return '<section class="bill-panel bill-top tone-blue" aria-label="' + esc(unitLabel(u)) + '"><dl class="sum-list">' +
+      // One owner to a line, rather than a wrap in the middle of a name.
+      fact(many ? "Owners" : "Owner", String(u.name || "").split(" / ").map((n) => '<span class="sum-name">' + esc(n) + "</span>").join("")) +
+      fact("Apartment", esc(apartment(u.apartment) || "Not set")) +
+      fact("Balance due", esc(fmtCents(total)), late ? "Past due" : "", late ? "is-late" : "") +
+      fact("Next payment", next ? esc(fmtCents(next.amount_cents)) : "None scheduled",
+        next ? "Due " + esc(fmtDate(next.due_date)) + (u.autopay ? ", by autopay" : "") : "") +
+      "</dl>" +
+      (pay.length ? '<div class="bill-actions sum-actions">' +
+        '<button type="button" class="btn btn-primary" data-bill="bank" data-invs="' + ids + '">Pay ' + esc(fmtCents(payTotal)) + " by bank</button>" +
+        (cardRates().enabled ? '<button type="button" class="btn" data-bill="card" data-invs="' + ids + '">Pay by card, ' +
+          esc(fmtCents(cardTotal(payTotal))) + "</button>" : "") + "</div>" : "") +
+      "</section>";
+  }
+
   function renderMine() {
     const el = $("billing-mine");
     const u = ME && ME.unit;
@@ -2500,25 +2522,17 @@
       el.innerHTML = ownerMode() ? '<p class="empty-note">This login is not tied to an apartment yet.</p>' : "";
       return;
     }
-    const owed = ME.invoices.filter((i) => i.status === "open");
-    const total = owed.reduce((n, i) => n + i.amount_cents, 0);
-    const late = owed.some((i) => invoiceState(i) === "pastdue");
     const label = unitLabel(u);
-    const panels = { upcoming: mineUpcoming(u), invoices: mineInvoices(), payments: minePayments(), account: mineAccount(u) };
+    const panels = { invoices: mineInvoices(), payments: minePayments(), account: mineAccount(u) };
     // A reload after a save rebuilds the page, so focus goes back to the
     // control that had it, found by its id.
     const had = el.contains(document.activeElement) && document.activeElement.id;
-    el.innerHTML = '<section class="bill-panel bill-top tone-blue" aria-label="' + esc(label) + '">' +
-      '<div class="bill-head"><div><h2>' + esc(label) + "</h2>" +
-        (label !== u.name ? '<div class="sub">' + esc(u.name) + "</div>" : "") + "</div>" +
-        '<div class="bill-balance' + (late ? " is-late" : "") + '"><div class="num">' + esc(fmtCents(total)) + "</div>" +
-        '<div class="lbl">' + (late ? "Past due" : total ? "Due" : "Nothing due") + "</div></div></div></section>" +
+    el.innerHTML = mineSummary(u) +
       '<div class="subtabs" id="mine-tabs" role="tablist" aria-label="' + esc(label) + '">' + MINE_TABS.map((t) =>
         '<button type="button" class="subtab" role="tab" id="mine-tab-' + t + '" data-mine-tab="' + t + '" aria-controls="mine-panel-' + t +
         '">' + MINE_TAB_LABEL[t] + "</button>").join("") + "</div>" +
-      MINE_TABS.map((t) => '<div class="subpanel mine-panel" id="mine-panel-' + t + '" role="tabpanel" aria-labelledby="mine-tab-' + t + '"' +
-        ">" +
-        (t === "upcoming" ? '<section class="bill-panel tone-blue">' + panels[t] + "</section>" : panels[t]) + "</div>").join("");
+      MINE_TABS.map((t) => '<div class="subpanel mine-panel" id="mine-panel-' + t + '" role="tabpanel" aria-labelledby="mine-tab-' + t + '">' +
+        panels[t] + "</div>").join("");
     setMineTab(mineTab);
     if (had && $(had)) $(had).focus();
   }
@@ -2600,7 +2614,9 @@
     if (!b || !ME || !ME.unit) return;
     const what = b.dataset.bill;
     if (what === "csv") { downloadPaymentsCsv(); return; }
-    const inv = myInvoice(b.dataset.inv);
+    // One invoice from its dialog, or every open one from the summary.
+    const invs = (b.dataset.invs ? b.dataset.invs.split(",") : [b.dataset.inv]).map(myInvoice).filter(Boolean);
+    const inv = invs.length ? { ids: invs.map((i) => i.id), amount_cents: invs.reduce((n, i) => n + i.amount_cents, 0) } : null;
     if (!$("mine-invoice-modal").hidden) closeModal("mine-invoice-modal");
     b.disabled = true;
     try {
@@ -2614,11 +2630,11 @@
         const ok = confirm("Pay " + fmtCents(total) + " by card? That is " + fmtCents(inv.amount_cents) + " plus a card fee of " +
           fmtCents(total - inv.amount_cents) + ". Paying by bank has no fee.");
         if (ok) toast("Processing...", false, true);
-        if (ok && !(await leaveForStripe("pay", { invoices: [inv.id], method: "card" }))) { await refreshBilling(); toast("Paid."); }
+        if (ok && !(await leaveForStripe("pay", { invoices: inv.ids, method: "card" }))) { await refreshBilling(); toast("Paid."); }
       } else if (what === "bank" && inv) {
         const ok = !ME.unit.bank || confirm("Take " + fmtCents(inv.amount_cents) + " from " + ME.unit.bank + "?");
         if (ok) toast("Processing...", false, true);
-        if (ok && !(await leaveForStripe("pay", { invoices: [inv.id], method: "bank" }))) {
+        if (ok && !(await leaveForStripe("pay", { invoices: inv.ids, method: "bank" }))) {
           await refreshBilling();
           toast("Payment started. It shows as processing until the bank completes it.");
         }
@@ -2693,7 +2709,7 @@
     if (!back) return;
     // Only an owner's own actions go to Stripe, so that is the view to land
     // on: Account after linking a bank, where autopay shows, else Upcoming.
-    mineTab = back.kind === "linked" ? "account" : "upcoming";
+    mineTab = back.kind === "linked" ? "account" : "invoices";
     if (canSwitch()) setOwnerView(true); else showView("billing");
     setMineTab(mineTab);
     try {
@@ -3322,7 +3338,7 @@
     // The People tab is still "board" inside, its name before 2026-12-02.
     // The dashboard is plain "/".
     const tag = name === "board" ? "people" : name !== "billing" ? name
-      : ownerView() ? (mineTab === "upcoming" ? "mine" : "mine/" + mineTab)
+      : ownerView() ? (mineTab === "invoices" ? "mine" : "mine/" + mineTab)
       : billTab === "units" ? "billing" : "billing/" + billTab;
     setAddress(tag === "dashboard" ? "" : tag);
   }
@@ -3366,7 +3382,7 @@
     // "/mine" is a person's own apartment: the owner's view for a board
     // member who has one, and the only page there is for an owner.
     if (kind === "mine") {
-      mineTab = MINE_TABS.includes(id) ? id : "upcoming";
+      mineTab = MINE_TABS.includes(id) ? id : "invoices";
       if (canSwitch()) setOwnerView(true); else showView("billing");
       setMineTab(mineTab);
       return;
@@ -3510,6 +3526,7 @@
           await hashEmails();
           renderBilling();
           route();
+          doneLoading();
           await finishReturn(back);
           return;
         }
@@ -3536,8 +3553,13 @@
       renderFilterOptions();
       renderAll();
       route();
+      doneLoading();
       await finishReturn(back);
     } catch (e) {
+      // Behind Access, a person whose role could not be found may be an
+      // owner, so they get no board tabs, only the error.
+      if (!ME && CFG.USE_PROXY) document.body.classList.add("owner-mode");
+      doneLoading();
       fail(e);
       renderSettings();
       $("stats").innerHTML = '<div class="stat" style="grid-column:1/-1"><div class="lbl">' +
@@ -3545,6 +3567,11 @@
         "migrations have been applied. See the README. Error: " + esc(e.message) + "</div></div>";
     }
   }
+
+  // The page starts with "is-loading" on the body, which hides the tabs and
+  // every view behind a Loading line until start() knows who this is and
+  // has drawn the right page, so an owner never sees the board's tabs.
+  function doneLoading() { document.body.classList.remove("is-loading"); }
 
   function boot() {
     const name = CFG.BUILDING_NAME || "372 12th";

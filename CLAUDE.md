@@ -55,6 +55,12 @@ and replies in chat:
   mutate `S`.** A demo store that also pushed rows caused double inserts
   once.
 * `store` is created lazily through `getStore()` on first use.
+* The body starts with `is-loading`, which hides the tabs, the menu button,
+  the account menu and every view behind a Loading line. `doneLoading()`
+  removes it once `start()` has drawn the right page, so an owner never
+  sees the board's tabs, which Evan asked for. On a load error behind
+  Access with no `ME`, the body also gets `owner-mode`, since the person
+  may be an owner. Never render a role's tabs before the role is known.
 * `ME` is who is signed in, from the billing function's `/me`, fetched
   before anything else in `start()`. An owner who is not on the board gets
   `owner-mode`: the Billing view alone, no tabs, and no `store.load()`, which
@@ -317,19 +323,26 @@ one panel, `BILL_TABS` names them, and the address carries the tab as
 tab in use is a Tab stop. They use `.subtab`, not `.tab`, which
 `showView()` owns. Put a new billing section on a tab of its own, not under
 another one. The owner's view is
-`renderMine()`, the signed in person's own apartment from `ME`: a header
-with the apartment and balance, then four tabs, Upcoming, Invoices,
-Payments and Account, which Evan asked for on 2026-12-02. They work like
-the board's: `MINE_TABS`, `setMineTab()`, a `tablist` with arrow keys, and
-the address `/mine/<tab>`, with plain `/mine` for Upcoming, since the
-emails link there. `renderMine()` rebuilds them all on each render and
-`mineTab` survives it. Upcoming is the unpaid invoices with their pay
-buttons, then `ME.upcoming`, from `upcomingCharges()` in the billing
-function: the next three cycles of the active repeating charges with an
-amount for the apartment, skipping any period already invoiced, voided
-included, with the yearly increase applied by `amountDue()`. Demo mode
-gets a rough copy from `demoUpcoming()`. Invoices and Payments are
-sortable tables. An invoice opens `openMineInvoice()`, a read only dialog
+`renderMine()`, the signed in person's own apartment from `ME`: a summary
+from `mineSummary()`, then three tabs, Invoices, Payments and Account.
+Evan asked for the tabs on 2026-12-02 and then dropped the Upcoming tab
+for the summary. The summary is a `dl` of four facts: the owners, one to
+a line so no name breaks in the middle, the apartment, the balance due,
+red with Past due when anything is late, and the next payment with its
+due date. It is a row of four on a wide screen, two by two below 900px,
+and label and value rows below 560px. Under it, while anything is open,
+Pay by bank and Pay by card pay every open invoice at once, oldest first
+and at most ten, through `payableInvoices()` and `data-invs`. The next
+payment, from `nextPayment()`, is the soonest open invoice not yet past
+due, or else the first of `ME.upcoming`, from `upcomingCharges()` in the
+billing function: the next three cycles of the active repeating charges
+with an amount for the apartment, skipping any period already invoiced,
+voided included, with the yearly increase applied by `amountDue()`. Demo
+mode gets a rough copy from `demoUpcoming()`. The tabs work like the
+board's: `MINE_TABS`, `setMineTab()`, a `tablist` with arrow keys, and the
+address `/mine/<tab>`, with plain `/mine` for Invoices, since the emails
+link there. `renderMine()` rebuilds them all on each render and `mineTab`
+survives it. Invoices and Payments are sortable tables. An invoice opens `openMineInvoice()`, a read only dialog
 with its payments, the pay buttons while it is open, and Print.
 `printDialog()` marks the dialog `print-target` and the body
 `print-dialog`, and the print stylesheet hides everything else until
@@ -358,7 +371,7 @@ and Set up autopay show Processing... in the toast at once, as Evan asked,
 since the function and Stripe can take a few seconds. `toast()` takes a
 third argument that keeps such a message up until the next toast. `billAction()` handles every button on the
 page and in the invoice dialog. Coming back from Stripe, `finishReturn()` opens Account
-after a bank was linked, so autopay shows, and Upcoming after a payment. An owner
+after a bank was linked, so autopay shows, and Invoices after a payment. An owner
 who is not on the board only ever gets the second. A board member tied to
 an apartment gets Board member and Apartment owner in the account menu,
 where Evan asked for the switch to live: `setOwnerView()` flips `viewAs`,
@@ -666,9 +679,10 @@ Gravatar over two initials, or a plain figure when the billing function
 could not say who they are. `renderUserMenu()` builds it and the menu from
 `whoAmI()`, which reads `ME` and falls back to the member row.
 `hashEmails()` hashes `ME.email` too, because an owner who is not on the
-board is not in `S.members`. The menu holds the name and email, the two
-views as `menuitemradio` when `canSwitch()`, and Sign out when `USE_PROXY`
-is on. With neither it is hidden, which is demo mode as an owner. Arrow
+board is not in `S.members`. The menu holds the name, without the email,
+which everyone knows, then the two views as `menuitemradio` when
+`canSwitch()`, then a rule and Sign out when `USE_PROXY` is on. Sign out
+has no check column, so it lines up with the name, as Evan asked. With neither it is hidden, which is demo mode as an owner. Arrow
 keys move through it, Escape closes it and returns focus, and Tab or a
 click elsewhere closes it. It must not close on `focusout`: Safari does not
 focus a clicked button, so the menu would close before the click landed.

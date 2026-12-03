@@ -85,10 +85,11 @@ sample data and nothing is saved.
   number are the people tied to it on the People tab, so editing someone
   there updates billing and its emails. Any board member can see all of it. Only the person
   who holds the banking responsibility can change it. See Billing below.
-* **An owner's page.** The apartment and its balance on top, then four
-  tabs. Upcoming lists unpaid invoices with Pay by bank and Pay by card,
-  and the next three charges a repeating charge will bill, before their
-  invoices exist. Invoices lists every invoice, and each opens with its
+* **An owner's page.** A summary on top: the owners, the apartment, the
+  balance due, and the next payment with its due date, with Pay by bank
+  and Pay by card for everything open. Then three tabs. Until the site
+  knows who has signed in it shows only Loading, so nobody sees tabs that
+  are not theirs. Invoices lists every invoice, and each opens with its
   dates and payments and a Print button for the owner's records. Payments
   lists every payment, totals what reached the building and the card fees
   for each year, and downloads as a CSV file. Account links a bank for

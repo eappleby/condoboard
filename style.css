@@ -129,7 +129,6 @@ body {
 }
 .user-who { padding: 8px 12px 10px; }
 .user-name { font-weight: 700; }
-.user-mail { color: var(--text-soft); font-size: 14px; overflow-wrap: anywhere; }
 .user-sep { height: 1px; background: var(--border); margin: 6px 0; }
 .user-item {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; padding: 8px 12px;
@@ -596,6 +595,11 @@ textarea.input { min-height: 80px; }
 body:not(.is-manager) .manager-only { display: none !important; }
 /* An owner who is not on the board has one page, so no tabs and no menu. */
 .owner-mode .tabs, .owner-mode .menu-btn, .owner-mode .sidebar, .owner-mode .sidebar-backdrop { display: none !important; }
+/* Until start() knows who is signed in, only the logo and Loading show. */
+.is-loading .tabs, .is-loading .menu-btn, .is-loading .sidebar, .is-loading .sidebar-backdrop,
+.is-loading #user-menu-wrap, .is-loading main > .view { display: none !important; }
+.loading-note { display: none; margin: 0; padding: 80px 0; text-align: center; color: var(--text-soft); font-size: 17px; }
+.is-loading .loading-note { display: block; }
 .owner-mode .brand { flex: 0 1 auto; }
 
 .stats-4 { grid-template-columns: repeat(4, 1fr); }
@@ -619,14 +623,6 @@ body:not(.is-manager) .manager-only { display: none !important; }
   background: var(--surface); border: 1px solid var(--border); border-left: 6px solid var(--tone);
   border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; max-width: 780px;
 }
-.bill-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap; }
-.bill-head h2 { margin: 0; font-size: 22px; }
-.bill-head .sub { color: var(--text-soft); font-size: 15px; }
-.bill-balance { text-align: right; }
-.bill-balance .num { font-size: 30px; font-weight: 700; line-height: 1.15; font-variant-numeric: tabular-nums; }
-.bill-balance .lbl { color: var(--text-soft); font-size: 15px; }
-.bill-balance.is-late .num, .bill-balance.is-late .lbl { color: var(--red); }
-.bill-balance.is-late .lbl { font-weight: 700; }
 .bill-list { list-style: none; margin: 16px 0 0; padding: 0; border-top: 1px solid var(--border); }
 .bill-row {
   display: flex; align-items: center; gap: 12px 16px; flex-wrap: wrap;
@@ -645,6 +641,30 @@ body:not(.is-manager) .manager-only { display: none !important; }
 .bill-line .muted { font-weight: 400; font-size: 15px; }
 
 /* The owner's page: the apartment on top, then its tabs. */
+/* The owner's summary: four facts in a row on a wide screen, two by two
+   on a narrow one, and label and value rows on a phone. */
+.bill-top { max-width: none; }
+.sum-list { margin: 0; display: grid; grid-template-columns: minmax(0, 1.6fr) repeat(3, minmax(max-content, 1fr)); gap: 16px 32px; }
+.sum-item dt {
+  margin: 0 0 4px; font-size: 14px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-soft);
+}
+.sum-item dd { margin: 0; display: flex; flex-direction: column; gap: 2px; }
+.sum-value { font-size: 22px; font-weight: 700; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.sum-note { font-size: 15px; color: var(--text-soft); }
+.sum-name { display: block; font-size: 18px; }
+.sum-item.is-late .sum-value, .sum-item.is-late .sum-note { color: var(--red); }
+.sum-item.is-late .sum-note { font-weight: 700; }
+.sum-actions { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--border); }
+@media (max-width: 900px) { .sum-list { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@media (max-width: 560px) {
+  .sum-list { display: block; }
+  .sum-item { display: flex; justify-content: space-between; align-items: baseline; gap: 16px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+  .sum-item:first-child { padding-top: 0; }
+  .sum-item:last-child { border-bottom: 0; padding-bottom: 0; }
+  .sum-item dt { margin: 0; flex: 0 0 auto; font-size: 15px; text-transform: none; letter-spacing: 0; }
+  .sum-item dd { align-items: flex-end; text-align: right; min-width: 0; }
+  .sum-value { font-size: 17px; }
+}
 #billing-mine > * + * { margin-top: 22px; }
 #billing-mine .subtabs { margin-top: 26px; }
 .bill-sub-first, .bill-panel > .bill-sub:first-child { margin-top: 0; }
@@ -725,7 +745,6 @@ body:not(.is-manager) .manager-only { display: none !important; }
   .field-row .field-narrow { flex: 1 1 auto; }
   .field-btn { align-self: stretch; }
   .bill-actions, .bill-actions .btn { width: 100%; }
-  .bill-balance { text-align: left; }
   .link-add { grid-template-columns: 1fr; }
   .section-head { flex-direction: column; align-items: stretch; }
   .section-head .btn { width: 100%; }

@@ -9,7 +9,7 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="stylesheet" href="/style.css">
 </head>
-<body>
+<body class="is-loading">
   <a class="skip-link" href="#main">Skip to main content</a>
 
   <div id="demo-banner" class="demo-banner" hidden>
@@ -68,6 +68,7 @@
   </div>
 
   <main class="container" id="main">
+    <p class="loading-note" role="status">Loading</p>
     <!-- ============ DASHBOARD ============ -->
     <section id="view-dashboard" class="view" aria-label="Dashboard">
       <div class="stats" id="stats"></div>
@@ -181,6 +182,7 @@
         <div class="subtabs" id="billing-tabs" role="tablist" aria-label="Billing">
           <button type="button" class="subtab" role="tab" id="bill-tab-units" data-bill-tab="units" aria-controls="bill-panel-units" aria-selected="true">Apartments</button>
           <button type="button" class="subtab" role="tab" id="bill-tab-invoices" data-bill-tab="invoices" aria-controls="bill-panel-invoices" aria-selected="false" tabindex="-1">Invoices</button>
+          <button type="button" class="subtab" role="tab" id="bill-tab-payments" data-bill-tab="payments" aria-controls="bill-panel-payments" aria-selected="false" tabindex="-1">Payments</button>
           <button type="button" class="subtab" role="tab" id="bill-tab-plans" data-bill-tab="plans" aria-controls="bill-panel-plans" aria-selected="false" tabindex="-1">Repeating charges</button>
           <button type="button" class="subtab" role="tab" id="bill-tab-settings" data-bill-tab="settings" aria-controls="bill-panel-settings" aria-selected="false" tabindex="-1">Settings</button>
         </div>
@@ -212,6 +214,18 @@
               <option value="all">All invoices</option>
             </select>
           </label>
+          <label class="field">
+            <span class="visually-hidden">Filter invoices by apartment</span>
+            <select id="invoice-unit" class="input"></select>
+          </label>
+          <label class="field">
+            <span class="visually-hidden">Filter invoices by year due</span>
+            <select id="invoice-year" class="input"></select>
+          </label>
+          <label class="field search-field">
+            <span class="visually-hidden">Search invoices</span>
+            <input type="search" id="invoice-search" placeholder="Search invoices" class="input">
+          </label>
           <button type="button" class="btn btn-primary toolbar-end manager-only" id="btn-new-invoice">Add invoice</button>
         </div>
         <div class="table-wrap">
@@ -229,6 +243,50 @@
           </table>
         </div>
         <p class="empty-note" id="invoice-empty" hidden>No invoices match that filter.</p>
+        </div>
+
+        <div class="subpanel" id="bill-panel-payments" role="tabpanel" aria-labelledby="bill-tab-payments" hidden>
+        <div class="table-wrap">
+          <table class="table table-totals" id="paid-table">
+            <thead>
+              <tr>
+                <th scope="col" data-sort="apt" aria-sort="none"><button type="button">Apartment</button></th>
+                <th scope="col" data-sort="owners" aria-sort="none"><button type="button">Owners</button></th>
+                <th scope="col" class="t-num" data-sort="year" aria-sort="none"><button type="button" id="paid-year-head">Paid this year</button></th>
+                <th scope="col" class="t-num" data-sort="all" aria-sort="none"><button type="button">Paid in all</button></th>
+              </tr>
+            </thead>
+            <tbody id="paid-tbody"></tbody>
+            <tfoot id="paid-tfoot"></tfoot>
+          </table>
+        </div>
+        <div class="toolbar bill-toolbar">
+          <label class="field">
+            <span class="visually-hidden">Filter payments by apartment</span>
+            <select id="payment-unit" class="input"></select>
+          </label>
+          <label class="field">
+            <span class="visually-hidden">Filter payments by year</span>
+            <select id="payment-year" class="input"></select>
+          </label>
+          <button type="button" class="btn toolbar-end" id="btn-payments-csv">Download CSV</button>
+        </div>
+        <div class="table-wrap">
+          <table class="table" id="payment-table">
+            <thead>
+              <tr>
+                <th scope="col" data-sort="date" aria-sort="none"><button type="button">Date</button></th>
+                <th scope="col" data-sort="apt" aria-sort="none"><button type="button">Apartment</button></th>
+                <th scope="col" data-sort="what" aria-sort="none"><button type="button">For</button></th>
+                <th scope="col" data-sort="method" aria-sort="none"><button type="button">Method</button></th>
+                <th scope="col" class="t-num" data-sort="amount" aria-sort="none"><button type="button">Amount</button></th>
+                <th scope="col" data-sort="status" aria-sort="none"><button type="button">Status</button></th>
+              </tr>
+            </thead>
+            <tbody id="payment-tbody"></tbody>
+          </table>
+        </div>
+        <p class="empty-note" id="payment-empty" hidden>No payments match.</p>
         </div>
 
         <div class="subpanel" id="bill-panel-plans" role="tabpanel" aria-labelledby="bill-tab-plans" hidden>
