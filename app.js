@@ -2820,6 +2820,9 @@
     // The board sees only On or Off, never the owner's bank, by Evan's choice.
     return u.pm_id && u.autopay ? "On" : "Off";
   }
+  // Whether a bank is linked, as Yes or No, again without naming it.
+  function bankLinked(u) { return u.pm_id ? "Yes" : "No"; }
+  function yesPill(text, on) { return '<span class="badge ' + (on ? "badge-done" : "badge-canceled") + '">' + esc(text) + "</span>"; }
   function renderUnits() {
     const monthly = new Set(S.plans.filter((p) => p.active !== false && p.frequency === "monthly" && planNextDue(p)).map((p) => p.id));
     const rows = sortedUnits().map((u) => {
@@ -2832,6 +2835,7 @@
       apt: (r) => apartment(r.u.apartment) || null,
       each: (r) => r.each || null,
       balance: (r) => r.balance,
+      bank: (r) => bankLinked(r.u),
       autopay: (r) => autopayLabel(r.u),
     });
     markSort($("unit-table"), unitSort);
@@ -2846,8 +2850,9 @@
         '<td class="t-num">' + (each ? esc(fmtCents(each)) : "") + "</td>" +
         '<td class="t-num' + (late ? " due-overdue" : "") + '">' +
           (late ? '<span class="visually-hidden">Past due </span>' : "") + esc(fmtCents(balance)) + "</td>" +
-        // Green for on and grey for off, the same pills as the statuses.
-        '<td><span class="badge ' + (autopayLabel(u) === "On" ? "badge-done" : "badge-canceled") + '">' + esc(autopayLabel(u)) + "</span></td></tr>";
+        // Green for yes or on and grey for no or off, the same pills as the statuses.
+        "<td>" + yesPill(bankLinked(u), !!u.pm_id) + "</td>" +
+        "<td>" + yesPill(autopayLabel(u), autopayLabel(u) === "On") + "</td></tr>";
     }).join("");
   }
 

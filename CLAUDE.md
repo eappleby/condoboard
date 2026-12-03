@@ -207,9 +207,11 @@ customer id and the linked bank as `pm_id`, `pm_label` and `pm_mandate`.
 `bankLabel()` in the billing function writes `pm_label` as the bank's name
 in title case, the kind of account and the last four, such as "Citibank
 checking x7890". The apartment's Bank account tab shows it, as Evan asked.
-The board's Apartments table says only whether autopay is on, through
-`autopayLabel()`, by Evan's choice on 2026-12-02, as a green On or grey
-Off pill so it stands out.
+The board's Apartments table says only whether a bank is linked and
+whether autopay is on, never which bank, through `bankLinked()` and
+`autopayLabel()`, as green Yes or On and grey No or Off pills from
+`yesPill()`. Autopay was asked for on 2026-12-02 and the Bank account
+column on 2026-12-03, both by Evan.
 People are tied to an apartment by `board_members.billing_unit_id`, set on
 the Members tab of the apartment's page. An apartment's owners and number are its people,
 by Evan's rule that billing follows what is editable on the site:

@@ -105,7 +105,8 @@ sample data and nothing is saved.
   bank, turns autopay on or off, changes the owner's own name and phone, and lists
   any other owners and the billing contact, who is the banking holder. The
   email is the sign in, so the billing contact changes it on the People
-  tab. The board sees only whether autopay is on, never the owner's bank.
+  tab. The board's Apartments table shows whether each
+  apartment has a bank linked and whether autopay is on, never which bank.
 * **Addresses.** Every tab and record has its own address, such as
   `/tasks`, `/billing/invoices` or `/task/<id>`, so a reload stays put
   and a link opens the right place. Links in older emails that use `#`
