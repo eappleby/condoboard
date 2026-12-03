@@ -343,7 +343,11 @@ changes the signed in person's own name and phone through `/profile`,
 `board_members` row, found from the Access email. The email is shown but
 not editable, by Evan's choice on 2026-12-02: it is the sign in, and
 Access only lets in the emails on its list, so the board changes it on the
-People tab. A new name reaches the apartment through the
+People tab. Your details is the email first, with an info button whose
+tooltip names the billing contact to ask, then Name, then Phone, each on
+its own line. The tooltip shows on hover and on focus, so a tap or the
+keyboard reaches it too. Other owners leaves out the signed in person, and
+Billing contact is left out when it is them, both by Evan's choice. A new name reaches the apartment through the
 `board_members_sync_units` trigger, and a board member's copy of the
 People tab is patched at once. The autopay switch is disabled while its
 change saves, with Saving in the toast, since a second click used to race

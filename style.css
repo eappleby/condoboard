@@ -660,7 +660,21 @@ body:not(.is-manager) .manager-only { display: none !important; }
 .year-wrap { max-width: 460px; }
 .mine-profile { display: flex; flex-direction: column; gap: 16px; margin-top: 12px; }
 .mine-email { display: flex; flex-direction: column; gap: 2px; }
-.mine-email-lbl { font-size: 15px; font-weight: 600; }
+.mine-email-lbl { font-size: 15px; font-weight: 600; display: flex; align-items: center; }
+/* An info button with a tooltip. The button is a 44px target around a
+   20px icon, pulled in by its margin so the label line keeps its height. */
+.info-wrap { position: relative; display: inline-flex; }
+.info-btn {
+  display: inline-flex; align-items: center; justify-content: center; width: 44px; height: 44px; margin: -12px -12px -12px -6px;
+  border: 0; background: none; color: var(--primary-dark); cursor: help; border-radius: 50%;
+}
+.info-btn:hover { color: var(--primary); }
+.info-tip {
+  display: none; position: absolute; left: 0; bottom: calc(100% + 6px); z-index: 20;
+  width: max-content; max-width: min(320px, 80vw); padding: 8px 12px; border-radius: 8px;
+  background: var(--text); color: #fff; font-size: 14px; font-weight: 400; line-height: 1.4;
+}
+.info-wrap:hover .info-tip, .info-btn:focus + .info-tip { display: block; }
 .receipt { margin: 0; display: grid; gap: 10px; }
 .receipt > div { display: flex; gap: 16px; }
 .receipt dt { flex: 0 0 110px; color: var(--text-soft); }

@@ -93,8 +93,8 @@ sample data and nothing is saved.
   lists every payment, totals what reached the building and the card fees
   for each year, and downloads as a CSV file. Account links a bank for
   autopay or removes it, changes the owner's own name and phone, and lists
-  the apartment's owners and the billing contact, who is the banking
-  holder. The email is the sign in, so the board changes it on the People
+  any other owners and the billing contact, who is the banking holder. The
+  email is the sign in, so the billing contact changes it on the People
   tab. The board sees only whether autopay is on, never the owner's bank.
 * **Addresses.** Every tab and record has its own address, such as
   `/tasks`, `/billing/invoices` or `/task/<id>`, so a reload stays put

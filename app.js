@@ -2456,19 +2456,31 @@
     const person = (p) => '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(p.name) + "</div>" +
       '<div class="contact-line">' + mail(p) + "</div>" + phone(p) + "</div></li>";
     // The email is the sign in, which Cloudflare Access checks against its
-    // own list, so it is shown here and changed by the board.
+    // own list, so it is shown here and changed by the board. The info
+    // button says who to ask, in a tooltip shown on hover, on focus and on a
+    // tap, which focuses it.
+    const key = (e) => String(e || "").trim().toLowerCase();
+    const selfContact = !!ME.contact && !!ME.email && key(ME.contact.email) === key(ME.email);
+    const ask = selfContact ? "To change it, edit your entry on the People tab."
+      : ME.contact ? "To change it, ask " + ME.contact.name + "." : "To change it, ask a board member.";
+    const INFO = '<svg viewBox="0 0 20 20" width="20" height="20" aria-hidden="true" focusable="false">' +
+      '<circle cx="10" cy="10" r="8.5" fill="none" stroke="currentColor" stroke-width="1.8"/>' +
+      '<circle cx="10" cy="6.2" r="1.2" fill="currentColor"/><path d="M10 9v5.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
     const details = ME.member_id
       ? '<h3 class="bill-sub">Your details</h3><form id="mine-profile" class="mine-profile" novalidate>' +
-        '<div class="field-row">' +
-          '<label class="field"><span>Name <span class="req">(required)</span></span>' +
-            '<input class="input" id="mp-name" required maxlength="120" autocomplete="name" value="' + esc(ME.name || "") + '"></label>' +
-          '<label class="field"><span>Phone</span>' +
-            '<input class="input" id="mp-phone" type="tel" maxlength="40" autocomplete="tel" value="' + esc(ME.phone || "") + '"></label>' +
-        "</div>" +
-        '<div class="mine-email"><span class="mine-email-lbl">Email</span><span>' + esc(ME.email || "") + "</span>" +
-          '<span class="muted">To change it, ask the billing contact.</span></div>' +
+        '<div class="mine-email"><span class="mine-email-lbl">Email' +
+          '<span class="info-wrap"><button type="button" class="info-btn" aria-label="About changing your email" aria-describedby="mp-email-tip">' +
+          INFO + '</button><span class="info-tip" role="tooltip" id="mp-email-tip">' + esc(ask) + "</span></span></span>" +
+          "<span>" + esc(ME.email || "") + "</span></div>" +
+        '<label class="field"><span>Name <span class="req">(required)</span></span>' +
+          '<input class="input" id="mp-name" required maxlength="120" autocomplete="name" value="' + esc(ME.name || "") + '"></label>' +
+        '<label class="field"><span>Phone</span>' +
+          '<input class="input" id="mp-phone" type="tel" maxlength="40" autocomplete="tel" value="' + esc(ME.phone || "") + '"></label>' +
         '<div><button type="submit" class="btn btn-primary" id="mp-save">Save</button></div></form>'
       : "";
+    // Only the other owners, since Your details already shows this person,
+    // and no billing contact when that is this person too.
+    const others = owners.filter((p) => p.id !== ME.member_id && !(ME.email && key(p.email) === key(ME.email)));
     return '<section class="bill-panel tone-blue"><h3 class="bill-sub bill-sub-first">Autopay</h3>' +
       '<div class="bill-auto">' + (u.bank
         ? '<label class="switch-row"><input type="checkbox" id="bill-autopay"' + (u.autopay ? " checked" : "") + ">" +
@@ -2476,8 +2488,8 @@
           '<button type="button" class="btn" data-bill="forget">Remove bank</button>'
         : '<button type="button" class="btn btn-primary" data-bill="setup">Set up autopay</button>') + "</div>" +
       details +
-      (owners.length ? '<h3 class="bill-sub">Owners</h3><ul class="bill-list">' + owners.map(person).join("") + "</ul>" : "") +
-      (ME.contact ? '<h3 class="bill-sub">Billing contact</h3><ul class="bill-list">' + person(ME.contact) + "</ul>" : "") +
+      (others.length ? '<h3 class="bill-sub">Other owners</h3><ul class="bill-list">' + others.map(person).join("") + "</ul>" : "") +
+      (ME.contact && !selfContact ? '<h3 class="bill-sub">Billing contact</h3><ul class="bill-list">' + person(ME.contact) + "</ul>" : "") +
       "</section>";
   }
 
