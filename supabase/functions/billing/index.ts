@@ -135,19 +135,34 @@ export function increased(cents: number, percent: unknown): number {
 export type Plan = {
   id: string; name: string; frequency: string; first_due: string; issue_days_before: number;
   ends_on: string | null; increase_percent: number | string | null; next_increase_on: string | null; active: boolean;
+  /** How often the increase repeats, in months. Twelve before 2026-12-03. */
+  increase_months?: number | null;
+  /** A percent of each amount, or a dollar amount added to each. */
+  increase_kind?: "percent" | "amount" | null;
+  increase_cents?: number | null;
+
 };
+
+/** Whether a charge increases on its own, by the kind it is set to. */
+export function increases(plan: Plan): boolean {
+  if (!plan.next_increase_on) return false;
+  return plan.increase_kind === "amount" ? plan.increase_cents != null : plan.increase_percent != null;
+}
 
 /**
  * The amount for a cycle due on dueDate. An invoice made before the date of
- * a yearly increase but due on or after it already carries the increase.
+ * an increase but due on or after it already carries the increase. The
+ * increase repeats every increase_months, and is a percent or a dollar
+ * amount, the same rule as billing_apply_increases() in the database.
  */
 export function amountDue(base: number, plan: Plan, dueDate: string): number {
   let cents = base;
   let next = plan.next_increase_on;
-  if (plan.increase_percent == null || !next) return cents;
-  for (let i = 0; i < 50 && next <= dueDate; i++) {
-    cents = increased(cents, plan.increase_percent);
-    next = addMonths(next, 12);
+  if (!increases(plan) || !next) return cents;
+  const months = Math.max(1, Number(plan.increase_months) || 12);
+  for (let i = 0; i < 600 && next <= dueDate; i++) {
+    cents = plan.increase_kind === "amount" ? cents + Number(plan.increase_cents || 0) : increased(cents, plan.increase_percent);
+    next = addMonths(next, months);
   }
   return cents;
 }

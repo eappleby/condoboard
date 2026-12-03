@@ -683,7 +683,7 @@ body:not(.is-manager) .manager-only { display: none !important; }
 .amount-input { width: 140px; text-align: right; }
 .amount-table td { vertical-align: middle; }
 .charge-form .bill-sub { margin-bottom: 12px; }
-.charge-form .field-row + .field-row { margin-top: 16px; }
+.charge-form .field-row + .field-row, .pf-auto-row, #pf-auto-fields { margin-top: 16px; }
 #billing-board a { color: var(--primary-dark); }
 @media (max-width: 560px) { .invoice-doc { padding: 20px 18px; } .doc-title { text-align: left; } .doc-head { flex-direction: column; } }
 #billing-unit > * + * { margin-top: 22px; }

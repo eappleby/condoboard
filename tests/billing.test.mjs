@@ -49,6 +49,18 @@ test("due dates and month arithmetic", () => {
   assert.equal(B.money(5), "$0.05");
 });
 
+test("an increase can repeat every few months and add dollars instead of a percent", () => {
+  const plan = { first_due: "2027-01-10", frequency: "monthly", issue_days_before: 10, ends_on: null,
+    increase_percent: null, increase_kind: "amount", increase_cents: 1000, increase_months: 6, next_increase_on: "2027-02-01" };
+  assert.equal(B.amountDue(41570, plan, "2027-01-10"), 41570);
+  assert.equal(B.amountDue(41570, plan, "2027-02-10"), 42570);
+  assert.equal(B.amountDue(41570, plan, "2027-08-10"), 43570, "again six months on");
+  assert.equal(B.amountDue(41570, { ...plan, increase_cents: null }, "2030-01-01"), 41570, "no amount, no increase");
+  const pct = { ...plan, increase_kind: "percent", increase_percent: "2.200", increase_cents: null, increase_months: 3 };
+  assert.equal(B.amountDue(41570, pct, "2027-05-10"), B.increased(B.increased(41570, 2.2), 2.2));
+  assert.equal(B.amountDue(41570, { ...pct, increase_months: null }, "2027-05-10"), B.increased(41570, 2.2), "twelve months when unset");
+});
+
 test("upcoming charges skip what is invoiced and carry the increase", () => {
   const plans = [{ id: "p1", name: "Common charges", frequency: "monthly", first_due: "2027-01-10", issue_days_before: 10,
     ends_on: null, increase_percent: "2.200", next_increase_on: "2027-02-01", active: true }];

@@ -89,7 +89,7 @@ sample data and nothing is saved.
   monthly common charges, become invoices on their own. Each has an amount
   per apartment, a next due date, payment terms (on the due date, or Net
   5, 10, 15 or 30, which is how many days ahead the invoice goes out) and
-  an optional yearly increase. One time invoices are added by hand. New
+  an optional automatic increase. One time invoices are added by hand. New
   due dates start on the 1st of next month. An apartment's owners and
   number are the people tied to it on the People tab, so editing someone
   there updates billing and its emails. Any board member can see all of it. Only the person
@@ -491,10 +491,11 @@ How billing behaves:
   amount: the total is the amount plus 30 cents, divided by 0.971. The
   owner sees both figures before paying. Card networks do not allow a fee
   on debit cards, and Stripe charges more for international cards.
-* **Yearly increase.** On its date every amount on the charge goes up by
-  the percent, rounded to the cent, and the date moves on a year. An
-  invoice made before the date but due on or after it already carries the
-  increase.
+* **Automatic increase.** Turned on with Automatically increase on the
+  charge. On its date every amount on the charge goes up by the percent,
+  rounded to the cent, or by the dollar amount, and the date moves on by
+  the number of months set, such as 12 for once a year. An invoice made
+  before the date but due on or after it already carries the increase.
 * **Past due.** An unpaid invoice is past due the day after its due date.
   The owners are reminded 1, 3 and 7 days after the due date, then no
   more. At 7 days the banking holder gets one email listing every invoice

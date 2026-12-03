@@ -359,7 +359,15 @@ banking holder. Then the schedule, the amounts by apartment with a total,
 the next three cycles from `planCycles()`, and the invoices made from it.
 Edit recurring and Add recurring charge open the form as a page,
 `#billing-charge-edit`, at `/charge/<id>/edit` and `/charge/new`, in
-sections Charge, Schedule and Amounts, the amounts a table of apartment,
+sections Charge, Schedule and Amounts. The increase sits behind an
+Automatically increase box, as Evan asked on 2026-12-02: every so many
+months (`increase_months`), by a percent (`increase_percent`) or a dollar
+amount added to each apartment (`increase_kind` "amount" with
+`increase_cents`), from the first increase date (`next_increase_on`).
+`amountDue()` in the function, `billing_apply_increases()` in the
+database and `planAmountOn()` on the site apply the same rule, so keep
+them alike. Before migration 20261203120000 every increase was a yearly
+percent, which is what the new columns default to. In the form the amounts are a table of apartment,
 customer and amount whose total follows the typing. A new charge picks
 Active or Paused in its Status select. There is no Active box and no
 dialog any more. `chargePage` and `chargeEdit` hold the place. In

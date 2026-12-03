@@ -231,13 +231,28 @@
                   <input class="input" id="pf-ends" type="date">
                 </label>
               </div>
-              <div class="field-row">
-                <label class="field">
-                  <span>Yearly increase, percent</span>
-                  <input class="input" id="pf-percent" inputmode="decimal" placeholder="None">
+              <label class="checkbox-row check-field pf-auto-row">
+                <input type="checkbox" id="pf-auto">
+                <span>Automatically increase</span>
+              </label>
+              <div class="field-row" id="pf-auto-fields" hidden>
+                <label class="field field-narrow">
+                  <span>Every, in months</span>
+                  <input class="input" id="pf-months" type="number" min="1" max="120" step="1" inputmode="numeric">
                 </label>
                 <label class="field">
-                  <span>Next increase on</span>
+                  <span>Increase by</span>
+                  <select class="input" id="pf-kind">
+                    <option value="percent">Percent</option>
+                    <option value="amount">Dollar amount</option>
+                  </select>
+                </label>
+                <label class="field field-narrow">
+                  <span id="pf-by-label">Percent</span>
+                  <input class="input" id="pf-by" inputmode="decimal">
+                </label>
+                <label class="field">
+                  <span id="pf-increase-label">First increase on</span>
                   <input class="input" id="pf-increase" type="date">
                 </label>
               </div>

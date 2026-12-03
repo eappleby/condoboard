@@ -120,7 +120,8 @@
     members[1].billing_unit_id = units[1].id;
     members[2].billing_unit_id = units[1].id;
     const plans = [{ id: uid(), name: "Sample common charges", frequency: "monthly", first_due: d(-50),
-      issue_days_before: 10, ends_on: null, increase_percent: 2.2, next_increase_on: d(200), active: true }];
+      issue_days_before: 10, ends_on: null, increase_percent: 2.2, next_increase_on: d(200), active: true,
+      increase_months: 12, increase_kind: "percent", increase_cents: null }];
     const planAmounts = units.map((u, i) => ({ id: uid(), plan_id: plans[0].id, unit_id: u.id, amount_cents: 40000 + i * 5000 }));
     let num = 1000;
     const inv = (u, days, status, extra) => Object.assign({
@@ -2221,6 +2222,37 @@
     return Math.ceil((cents + Number(r.fixed_cents || 0)) * 100000 / (100000 - Math.round(Number(r.percent || 0) * 1000)));
   }
 
+  // A charge's automatic increase, the same rule as amountDue() in the
+  // billing function: every increase_months, by a percent or a dollar
+  // amount added to each apartment.
+  function planIncreases(p) {
+    if (!p.next_increase_on) return false;
+    return p.increase_kind === "amount" ? p.increase_cents != null : p.increase_percent != null;
+  }
+  function monthsAfter(dateStr, n) {
+    const d = new Date(dateStr + "T00:00:00");
+    const day = d.getDate();
+    d.setDate(1);
+    d.setMonth(d.getMonth() + n);
+    d.setDate(Math.min(day, new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate()));
+    return ymd(d);
+  }
+  function planAmountOn(p, base, due) {
+    let cents = base;
+    if (!planIncreases(p)) return cents;
+    const months = Math.max(1, Number(p.increase_months) || 12);
+    for (let n = p.next_increase_on, i = 0; n && n <= due && i < 600; n = monthsAfter(n, months), i++) {
+      cents = p.increase_kind === "amount" ? cents + Number(p.increase_cents || 0)
+        : Math.floor((cents * (100000 + Math.round(Number(p.increase_percent) * 1000)) + 50000) / 100000);
+    }
+    return cents;
+  }
+  function increaseLabel(p) {
+    if (!planIncreases(p)) return "None";
+    const by = p.increase_kind === "amount" ? fmtCents(p.increase_cents) : Number(p.increase_percent) + "%";
+    const months = Number(p.increase_months) || 12;
+    return by + " every " + (months === 12 ? "year" : months === 1 ? "month" : months + " months") + ", next on " + fmtDate(p.next_increase_on);
+  }
   /** The next due date of a repeating charge, or null once it has ended. */
   function planNextDue(p) {
     for (let k = 0; k < 2400; k++) {
@@ -2285,10 +2317,7 @@
         const due = k ? advanceDate(p.first_due, p.frequency, k) : p.first_due;
         if (!due || (p.ends_on && due > p.ends_on)) break;
         if (due < todayStr() || S.invoices.some((i) => i.unit_id === u.id && i.plan_id === p.id && (i.period || i.due_date) === due)) continue;
-        let cents = a.amount_cents;
-        for (let n = p.next_increase_on; p.increase_percent != null && n && n <= due; n = advanceDate(n, "annual", 1)) {
-          cents = Math.round(cents * (1 + Number(p.increase_percent) / 100));
-        }
+        const cents = planAmountOn(p, a.amount_cents, due);
         out.push({ plan_id: p.id, due_date: due, amount_cents: cents, description: p.name + ", " +
           new Date(due + "T00:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" }) });
         found++;
@@ -3461,13 +3490,6 @@
   // at "/charge/<id>/edit" and "/charge/new". Evan asked for both on
   // 2026-12-02 in place of the dialog.
   let chargePage = null, chargeEdit = false;
-  function planAmountOn(p, base, due) {
-    let cents = base;
-    for (let n = p.next_increase_on; p.increase_percent != null && n && n <= due; n = advanceDate(n, "annual", 1)) {
-      cents = Math.round(cents * (1 + Number(p.increase_percent) / 100));
-    }
-    return cents;
-  }
   // The next few cycles a charge will bill, with the day each invoice goes out.
   function planCycles(p, count) {
     const out = [];
@@ -3522,8 +3544,7 @@
       '<section class="bill-panel tone-blue"><h3 class="bill-sub bill-sub-first">Schedule</h3><dl class="receipt">' +
         row("Repeats", esc(PLAN_LABEL[p.frequency])) + row("Payment terms", esc(termsLabel(p.issue_days_before))) +
         row("Ends", p.ends_on ? esc(fmtDate(p.ends_on)) : "Never") +
-        row("Yearly increase", p.increase_percent != null && p.next_increase_on
-          ? esc(Number(p.increase_percent) + "%, next on " + fmtDate(p.next_increase_on)) : "None") + "</dl></section>" +
+        row("Automatic increase", esc(increaseLabel(p))) + "</dl></section>" +
       '<h3 class="bill-sub">Amounts</h3><div class="table-wrap"><table class="table table-plain"><thead><tr><th scope="col">Apartment</th>' +
         '<th scope="col">Customer</th><th scope="col" class="t-num">Amount</th></tr></thead><tbody>' +
         sortedUnits().filter((u) => amounts.some((a) => a.unit_id === u.id)).map((u) => {
@@ -3587,8 +3608,17 @@
     }
     $("pf-terms").value = lead;
     $("pf-ends").value = p ? (p.ends_on || "") : "";
-    $("pf-percent").value = p && p.increase_percent != null ? Number(p.increase_percent) : "";
-    $("pf-increase").value = p ? (p.next_increase_on || "") : "";
+    // The increase sits behind Automatically increase, as Evan asked.
+    const auto = !!p && planIncreases(p);
+    $("pf-auto").checked = auto;
+    $("pf-auto-fields").hidden = !auto;
+    $("pf-months").value = auto ? Number(p.increase_months) || 12 : 12;
+    $("pf-kind").value = auto && p.increase_kind === "amount" ? "amount" : "percent";
+    $("pf-by").value = !auto ? "" : p.increase_kind === "amount" ? centsInput(p.increase_cents) : Number(p.increase_percent);
+    $("pf-increase").value = auto ? p.next_increase_on : "";
+    // Once a charge has an increase set, the date is the next one.
+    $("pf-increase-label").textContent = auto ? "Next increase on" : "First increase on";
+    increaseKindChanged();
     // A new charge starts Active or Paused. An existing one is paused and
     // resumed from its page.
     $("pf-status-field").hidden = !!p;
@@ -3608,6 +3638,16 @@
     $("pf-total").textContent = fmtCents(n);
   }
   $("pf-units").addEventListener("input", chargeTotal);
+  function increaseKindChanged() {
+    const amount = $("pf-kind").value === "amount";
+    $("pf-by-label").textContent = amount ? "Dollars" : "Percent";
+    $("pf-by").placeholder = amount ? "10.00" : "2.2";
+  }
+  $("pf-kind").addEventListener("input", increaseKindChanged);
+  $("pf-auto").addEventListener("change", () => {
+    $("pf-auto-fields").hidden = !$("pf-auto").checked;
+    if ($("pf-auto").checked) $("pf-months").focus();
+  });
   $("pf-back").addEventListener("click", () => {
     const p = S.plans.find((x) => x.id === chargePage);
     if (p) openChargePage(p, false); else { closeChargePage(); showView("billing"); }
@@ -3619,18 +3659,29 @@
     if (!isManager()) return;
     const id = $("pf-id").value;
     try {
-      const pct = $("pf-percent").value.trim();
-      const percent = pct === "" ? null : Number(pct);
-      if (percent !== null && !(percent >= 0 && percent <= 100)) throw invalid("Enter the increase as a percent, such as 2.2.", $("pf-percent"));
-      if ((percent !== null) !== !!$("pf-increase").value) {
-        throw invalid("A yearly increase needs both a percent and a date.", $(percent !== null ? "pf-increase" : "pf-percent"));
+      const inc = { increase_percent: null, increase_cents: null, next_increase_on: null };
+      if ($("pf-auto").checked) {
+        const months = Number($("pf-months").value);
+        if (!Number.isInteger(months) || months < 1 || months > 120) throw invalid("Enter how often it increases, in months, such as 12.", $("pf-months"));
+        const kind = $("pf-kind").value === "amount" ? "amount" : "percent";
+        const by = $("pf-by").value.trim();
+        if (kind === "percent") {
+          const pct = Number(by);
+          if (by === "" || !(pct > 0 && pct <= 100)) throw invalid("Enter the increase as a percent, such as 2.2.", $("pf-by"));
+          inc.increase_percent = pct;
+        } else {
+          const cents = toCents(by);
+          if (!(cents > 0)) throw invalid("Enter the increase in dollars, such as 10.00.", $("pf-by"));
+          inc.increase_cents = cents;
+        }
+        if (!$("pf-increase").value) throw invalid("Choose the date of the first increase.", $("pf-increase"));
+        Object.assign(inc, { increase_kind: kind, increase_months: months, next_increase_on: $("pf-increase").value });
       }
       const amounts = readAmounts("pf-units");
       const row = {
         name: $("pf-name").value.trim(), frequency: $("pf-frequency").value, first_due: $("pf-first").value,
         issue_days_before: Math.max(0, Math.min(60, Number($("pf-terms").value) || 0)),
-        ends_on: $("pf-ends").value || null, increase_percent: percent,
-        next_increase_on: $("pf-increase").value || null,
+        ends_on: $("pf-ends").value || null, ...inc,
       };
       if (!id) row.active = $("pf-status").value !== "paused";
       let plan = id && S.plans.find((x) => x.id === id);
