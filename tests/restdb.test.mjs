@@ -45,4 +45,8 @@ test("Stripe calls carry the key, the form body and the idempotency key", async 
   assert.equal(calls[1].body, undefined);
   const bad = B.makeStripe("sk", async () => new Response(JSON.stringify({ error: { message: "No such customer" } }), { status: 400 }));
   await assert.rejects(bad("POST", "customers", {}), /No such customer/);
+  let fetched = false;
+  const pk = B.makeStripe("pk_live_x", async () => { fetched = true; return new Response("{}"); });
+  await assert.rejects(pk("POST", "customers", {}), /holds the publishable key/);
+  assert.equal(fetched, false);
 });

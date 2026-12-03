@@ -287,7 +287,14 @@ as its own option. A new plan and a new one time invoice default to the
 1st of next month, through `firstOfNextMonth()`.
 
 **Paying.** Stripe Checkout collects every bank and card detail, so none
-reaches the site. `/setup` is Checkout in setup mode and turns autopay on.
+reaches the site. `/setup` is Checkout in setup mode. Its body says
+whether autopay was asked for, carried as `autopay` "1" or "0" in the
+setup intent's metadata, and `syncSetupIntent()` turns autopay on only for
+"1", or for a session from before the split with no value. Add bank
+account sends "0" and Set up autopay sends "1", by Evan's choice on
+2026-12-03. `makeStripe()` refuses a `pk_` key with a message naming
+`STRIPE_SECRET_KEY`, since Stripe's own reply does not say which setting is
+wrong.
 `/pay` by card is Checkout with a second line, Card fee. `/pay` by bank is
 Checkout when no bank is linked, and a direct PaymentIntent when one is.
 `cardTotal()` is the gross up: amount plus the fixed fee, divided by one
@@ -363,7 +370,14 @@ sections Charge, Schedule and Amounts. The increase sits behind an
 Automatically increase box, as Evan asked on 2026-12-02: every so many
 months (`increase_months`), by a percent (`increase_percent`) or a dollar
 amount added to each apartment (`increase_kind` "amount" with
-`increase_cents`), from the first increase date (`next_increase_on`).
+`increase_cents`), from the first increase date. The form's fields are
+Every, in months, Increase by (the number), Unit (Percent or Dollars) and
+First increase on. The first date is kept as entered in
+`increase_starts_on`, so the form never changes on its own, as Evan asked.
+`next_increase_on` is the next increase to apply, which the billing run
+moves on after each one and the charge's page shows. Saving keeps it
+unless the start or the months changed, when it becomes the first date on
+the new schedule from today, so a past increase is not applied again.
 `amountDue()` in the function, `billing_apply_increases()` in the
 database and `planAmountOn()` on the site apply the same rule, so keep
 them alike. Before migration 20261203120000 every increase was a yearly
@@ -423,8 +437,9 @@ with its payments, the pay buttons while it is open, and Print.
 `afterprint`. Payments has Download CSV, built in the browser by
 `downloadPaymentsCsv()`. Totals, from `mineTotals()`, is what
 reached the building each year and the card fees, of succeeded payments
-only, on its own tab by Evan's choice. Account is autopay, its box centred
-on Autopay and the bank's name, the owners from `ME.unit.owners` and the billing contact from
+only, on its own tab by Evan's choice. Account is Bank account, the bank's
+name with Remove bank or an Add bank account button, then Autopay, the
+switch or a Set up autopay button when no bank is linked, then the owners from `ME.unit.owners` and the billing contact from
 `ME.contact`, the banking holder, which `/me` sends because an owner
 cannot read the People tab, each with email and phone. Your details
 changes the signed in person's own name and phone through `/profile`,
@@ -443,7 +458,7 @@ change saves, with Saving in the toast, since a second click used to race
 the first. The page shows the new state as soon as the function answers
 and reloads in the background. `renderMine()` puts focus back on the
 control that had it, by id, after any rebuild. Pay by bank, Pay by card
-and Set up autopay show Processing... in the toast at once, as Evan asked,
+Add bank account and Set up autopay show Processing... in the toast at once, as Evan asked,
 since the function and Stripe can take a few seconds. `toast()` takes a
 third argument that keeps such a message up until the next toast. `billAction()` handles every button on the
 page and in the invoice dialog. Coming back from Stripe, `finishReturn()` opens Account

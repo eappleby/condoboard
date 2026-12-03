@@ -101,8 +101,8 @@ sample data and nothing is saved.
   are not theirs. Invoices lists every invoice, and each opens with its
   dates and payments and a Print button for the owner's records. Payments
   lists every payment and downloads as a CSV file. Totals shows
-  what reached the building and the card fees for each year. Account links a bank for
-  autopay or removes it, changes the owner's own name and phone, and lists
+  what reached the building and the card fees for each year. Account adds or removes a
+  bank, turns autopay on or off, changes the owner's own name and phone, and lists
   any other owners and the billing contact, who is the banking holder. The
   email is the sign in, so the billing contact changes it on the People
   tab. The board sees only whether autopay is on, never the owner's bank.
@@ -403,6 +403,9 @@ Do this in Stripe's test mode first, then go live.
    only narrows that list, so a method switched off there is not offered.
 7. Under Developers, API keys, copy the secret key. Set it and deploy the
    function:
+
+   The secret key starts with `sk_`. The publishable key, `pk_`, does not
+   work here.
 
    ```sh
    supabase secrets set STRIPE_SECRET_KEY=sk_test_xxx

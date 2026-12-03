@@ -240,19 +240,19 @@
                   <span>Every, in months</span>
                   <input class="input" id="pf-months" type="number" min="1" max="120" step="1" inputmode="numeric">
                 </label>
-                <label class="field">
-                  <span>Increase by</span>
-                  <select class="input" id="pf-kind">
-                    <option value="percent">Percent</option>
-                    <option value="amount">Dollar amount</option>
-                  </select>
-                </label>
                 <label class="field field-narrow">
-                  <span id="pf-by-label">Percent</span>
+                  <span>Increase by</span>
                   <input class="input" id="pf-by" inputmode="decimal">
                 </label>
+                <label class="field field-narrow">
+                  <span>Unit</span>
+                  <select class="input" id="pf-kind">
+                    <option value="percent">Percent</option>
+                    <option value="amount">Dollars</option>
+                  </select>
+                </label>
                 <label class="field">
-                  <span id="pf-increase-label">First increase on</span>
+                  <span>First increase on</span>
                   <input class="input" id="pf-increase" type="date">
                 </label>
               </div>

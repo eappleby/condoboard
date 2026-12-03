@@ -112,7 +112,7 @@
     // in every state.
     const units = ["Sample Owner One", "Sample Owner Two", "Sample Owner Three"].map((name, i) => ({
       id: uid(), name, apartment: String(i + 1), position: i, autopay: i === 1,
-      pm_id: i === 1 ? "demo" : null, pm_label: i === 1 ? "Sample Bank ending 4321" : null,
+      pm_id: i === 1 ? "demo" : null, pm_label: i === 1 ? "Sample Bank checking x4321" : null,
     }));
     members[0].billing_unit_id = units[0].id;
     members.push({ id: uid(), name: "Sample Landlord", email: "landlord@example.com", phone: "", apartment: "1",
@@ -121,7 +121,7 @@
     members[2].billing_unit_id = units[1].id;
     const plans = [{ id: uid(), name: "Sample common charges", frequency: "monthly", first_due: d(-50),
       issue_days_before: 10, ends_on: null, increase_percent: 2.2, next_increase_on: d(200), active: true,
-      increase_months: 12, increase_kind: "percent", increase_cents: null }];
+      increase_months: 12, increase_kind: "percent", increase_cents: null, increase_starts_on: d(200) }];
     const planAmounts = units.map((u, i) => ({ id: uid(), plan_id: plans[0].id, unit_id: u.id, amount_cents: 40000 + i * 5000 }));
     let num = 1000;
     const inv = (u, days, status, extra) => Object.assign({
@@ -2335,7 +2335,7 @@
         fee_cents: method === "card" ? cardTotal(inv.amount_cents) - inv.amount_cents : 0, method, status: "succeeded",
         created_at: new Date().toISOString(), settled_at: new Date().toISOString() });
     });
-    if (route === "setup") Object.assign(u, { pm_id: "demo", pm_label: "Sample Bank ending 6789", autopay: true });
+    if (route === "setup") Object.assign(u, { pm_id: "demo", pm_label: "Sample Bank checking x6789", autopay: !!body.autopay || !!u.autopay });
     if (route === "forget") Object.assign(u, { pm_id: null, pm_label: null, autopay: false });
     if (route === "autopay") u.autopay = !!body.on;
     if (route === "pay") settle(body.invoices || [], body.method === "card" ? "card" : "bank");
@@ -2503,11 +2503,15 @@
     // Only the other owners, since Your details already shows this person,
     // and no billing contact when that is this person too.
     const others = owners.filter((p) => p.id !== ME.member_id && !(ME.email && key(p.email) === key(ME.email)));
-    return '<section class="bill-panel tone-blue"><h3 class="bill-sub bill-sub-first">Autopay</h3>' +
+    // Adding a bank and setting up autopay are separate: a bank alone lets
+    // the owner pay by bank without retyping it, and autopay is a choice.
+    return '<section class="bill-panel tone-blue"><h3 class="bill-sub bill-sub-first">Bank account</h3>' +
       '<div class="bill-auto">' + (u.bank
+        ? "<b>" + esc(u.bank) + "</b>" + '<button type="button" class="btn" data-bill="forget">Remove bank</button>'
+        : '<button type="button" class="btn" data-bill="add-bank">Add bank account</button>') + "</div>" +
+      '<h3 class="bill-sub">Autopay</h3><div class="bill-auto">' + (u.bank
         ? '<label class="switch-row switch-center"><input type="checkbox" id="bill-autopay"' + (u.autopay ? " checked" : "") + ">" +
-          "<span><b>Autopay</b><br><span class=\"muted\">" + esc(u.bank) + "</span></span></label>" +
-          '<button type="button" class="btn" data-bill="forget">Remove bank</button>'
+          "<span><b>Autopay</b></span></label>"
         : '<button type="button" class="btn btn-primary" data-bill="setup">Set up autopay</button>') + "</div>" +
       details +
       (others.length ? '<h3 class="bill-sub">Other owners</h3><ul class="bill-list">' + others.map(person).join("") + "</ul>" : "") +
@@ -2663,9 +2667,10 @@
     if (!$("mine-invoice-modal").hidden) closeModal("mine-invoice-modal");
     b.disabled = true;
     try {
-      if (what === "setup") {
+      if (what === "setup" || what === "add-bank") {
+        const autopay = what === "setup";
         toast("Processing...", false, true);
-        if (!(await leaveForStripe("setup", {}))) { await refreshBilling(); toast("Bank linked. Autopay is on."); }
+        if (!(await leaveForStripe("setup", { autopay }))) { await refreshBilling(); toast(autopay ? "Bank linked. Autopay is on." : "Bank linked."); }
       } else if (what === "forget") {
         if (confirm("Remove " + ME.unit.bank + "? Autopay turns off.")) { await billingCall("forget", {}); await refreshBilling(); toast("Bank removed."); }
       } else if (what === "card" && inv) {
@@ -2760,7 +2765,7 @@
       await refreshBilling();
       toast(back.kind === "paid" ? "Payment received. A bank payment shows as processing until the bank completes it."
         : r.pending ? "Your bank will show a small deposit in 1 to 2 days. Stripe will email a link to confirm it."
-        : "Bank linked. Autopay is on.");
+        : r.autopay === false ? "Bank linked." : "Bank linked. Autopay is on.");
     } catch (err) { billFail(err); }
   }
 
@@ -3615,9 +3620,9 @@
     $("pf-months").value = auto ? Number(p.increase_months) || 12 : 12;
     $("pf-kind").value = auto && p.increase_kind === "amount" ? "amount" : "percent";
     $("pf-by").value = !auto ? "" : p.increase_kind === "amount" ? centsInput(p.increase_cents) : Number(p.increase_percent);
-    $("pf-increase").value = auto ? p.next_increase_on : "";
-    // Once a charge has an increase set, the date is the next one.
-    $("pf-increase-label").textContent = auto ? "Next increase on" : "First increase on";
+    // The first increase as it was entered, which never changes on its own.
+    // The next one is on the charge's page.
+    $("pf-increase").value = auto ? p.increase_starts_on || p.next_increase_on : "";
     increaseKindChanged();
     // A new charge starts Active or Paused. An existing one is paused and
     // resumed from its page.
@@ -3639,9 +3644,7 @@
   }
   $("pf-units").addEventListener("input", chargeTotal);
   function increaseKindChanged() {
-    const amount = $("pf-kind").value === "amount";
-    $("pf-by-label").textContent = amount ? "Dollars" : "Percent";
-    $("pf-by").placeholder = amount ? "10.00" : "2.2";
+    $("pf-by").placeholder = $("pf-kind").value === "amount" ? "10.00" : "2.2";
   }
   $("pf-kind").addEventListener("input", increaseKindChanged);
   $("pf-auto").addEventListener("change", () => {
@@ -3659,7 +3662,7 @@
     if (!isManager()) return;
     const id = $("pf-id").value;
     try {
-      const inc = { increase_percent: null, increase_cents: null, next_increase_on: null };
+      const inc = { increase_percent: null, increase_cents: null, next_increase_on: null, increase_starts_on: null };
       if ($("pf-auto").checked) {
         const months = Number($("pf-months").value);
         if (!Number.isInteger(months) || months < 1 || months > 120) throw invalid("Enter how often it increases, in months, such as 12.", $("pf-months"));
@@ -3674,8 +3677,18 @@
           if (!(cents > 0)) throw invalid("Enter the increase in dollars, such as 10.00.", $("pf-by"));
           inc.increase_cents = cents;
         }
-        if (!$("pf-increase").value) throw invalid("Choose the date of the first increase.", $("pf-increase"));
-        Object.assign(inc, { increase_kind: kind, increase_months: months, next_increase_on: $("pf-increase").value });
+        const start = $("pf-increase").value;
+        if (!start) throw invalid("Choose the date of the first increase.", $("pf-increase"));
+        // The next increase to apply is kept as it is unless the start or
+        // the number of months changed. Then it is the first date on that
+        // schedule from today, so an increase already past is not applied
+        // again.
+        const old = id && S.plans.find((x) => x.id === id);
+        const same = old && planIncreases(old) && (old.increase_starts_on || old.next_increase_on) === start &&
+          (Number(old.increase_months) || 12) === months;
+        let next = same ? old.next_increase_on : start;
+        for (let i = 0; !same && next < todayStr() && i < 1200; i++) next = monthsAfter(start, months * (i + 1));
+        Object.assign(inc, { increase_kind: kind, increase_months: months, increase_starts_on: start, next_increase_on: next });
       }
       const amounts = readAmounts("pf-units");
       const row = {

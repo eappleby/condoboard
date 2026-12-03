@@ -316,6 +316,10 @@ export type Stripe = (method: string, path: string, params?: any, idempotencyKey
 
 export function makeStripe(secret: string, fetchFn: typeof fetch = fetch): Stripe {
   return async (method, path, params, idempotencyKey) => {
+    // Stripe's own reply to a publishable key does not say which setting is wrong.
+    if (secret.startsWith("pk_")) {
+      throw new Error("STRIPE_SECRET_KEY holds the publishable key. Set it to the secret key, which starts with sk_.");
+    }
     const body = params ? form(params).join("&") : "";
     const get = method === "GET";
     const headers: Record<string, string> = { Authorization: "Bearer " + secret };
@@ -750,23 +754,26 @@ export function createBilling(deps: Deps) {
 
   // ---------- linking a bank ----------
 
-  async function setup(who: Who) {
+  // Adding a bank leaves autopay as it was. Setting up autopay links a bank
+  // and turns autopay on, recorded as autopay "1" on the setup intent.
+  async function setup(who: Who, body: any = {}) {
     const unit = await myUnit(who);
     const customer = await customerFor(unit, who.email);
+    const meta = { unit_id: unit.id, autopay: body.autopay ? "1" : "0" };
     const s = await stripe("POST", "checkout/sessions", {
       mode: "setup", customer,
       allowed_payment_method_types: ["us_bank_account"],
       payment_method_options: { us_bank_account: { financial_connections: { permissions: ["payment_method"] } } },
-      setup_intent_data: { metadata: { unit_id: unit.id } },
-      metadata: { unit_id: unit.id },
+      setup_intent_data: { metadata: meta },
+      metadata: meta,
       success_url: site + "/mine?linked={CHECKOUT_SESSION_ID}",
       cancel_url: site + "/mine",
     });
     return { url: s.url };
   }
 
-  // Linking a bank turns autopay on. A bank kept from a one time payment
-  // does not, since the owner only asked to pay.
+  // Autopay turns on only when the owner asked for it. Adding a bank, or a
+  // bank kept from a one time payment, leaves it as it was.
   async function saveBank(unit: Unit, pmId: string, mandate: string | null, autopay: boolean, pm?: any) {
     if (unit.pm_id === pmId) {
       const patch: any = {};
@@ -795,8 +802,10 @@ export function createBilling(deps: Deps) {
     const unit = await unitById(unitId);
     if (!unit) return { ignored: true };
     const pm = typeof si.payment_method === "object" ? si.payment_method : null;
-    await saveBank(unit, pm ? pm.id : si.payment_method, si.mandate ? String(si.mandate.id || si.mandate) : null, true, pm);
-    return { linked: true };
+    // Sessions from before the split carry no autopay value and meant autopay.
+    const auto = si.metadata.autopay !== "0";
+    await saveBank(unit, pm ? pm.id : si.payment_method, si.mandate ? String(si.mandate.id || si.mandate) : null, auto, pm);
+    return { linked: true, autopay: auto || !!unit.autopay };
   }
 
   // ---------- the signed in person's own details ----------
@@ -1348,7 +1357,7 @@ export function createHandler(deps: Deps, env: Env) {
       if (req.method !== "POST") return json({ error: "POST only." }, 405);
       const body = await req.json().catch(() => ({}));
       switch (route) {
-        case "setup": return json(await b.setup(who));
+        case "setup": return json(await b.setup(who, body));
         case "pay": return json(await b.pay(who, body));
         case "confirm": return json(await b.confirm(who, body));
         case "autopay": return json(await b.setAutopay(who, !!body.on));

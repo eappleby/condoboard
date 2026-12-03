@@ -433,16 +433,16 @@ test("paying by bank: Stripe's page without a linked bank, a direct debit with o
 test("linking a bank turns autopay on, a mandate ending turns it off", async () => {
   const w = world(ny("2027-01-05", 10));
   const ali = await WHO(w, "ali@example.com");
-  const r = await w.b.setup(ali);
+  const r = await w.b.setup(ali, { autopay: true });
   assert.ok(r.url);
   const s = w.stripe.calls.find((c) => c.path === "checkout/sessions").params;
   assert.equal(s.mode, "setup");
-  assert.equal(s.setup_intent_data.metadata.unit_id, "u3");
+  assert.deepEqual(s.setup_intent_data.metadata, { unit_id: "u3", autopay: "1" });
   const session = Object.values(w.stripe.objects)[0];
   w.stripe.objects.seti_1 = { id: "seti_1", status: "succeeded", mandate: "mandate_1", metadata: { unit_id: "u3" },
     payment_method: { id: "pm_new", us_bank_account: { bank_name: "CHASE", last4: "4242" } } };
   session.setup_intent = "seti_1";
-  assert.deepEqual(await w.b.confirm(ali, { session: session.id }), { linked: true });
+  assert.deepEqual(await w.b.confirm(ali, { session: session.id }), { linked: true, autopay: true });
   const u = w.tables.billing_units[2];
   assert.deepEqual([u.pm_id, u.pm_label, u.pm_mandate, u.autopay], ["pm_new", "Chase x4242", "mandate_1", true]);
   const mine = await w.b.me(ali);
@@ -463,6 +463,22 @@ test("linking a bank turns autopay on, a mandate ending turns it off", async () 
   session.setup_intent = "seti_2";
   assert.deepEqual(await w.b.confirm(ali, { session: session.id }), { pending: true });
   assert.equal(u.pm_id, null);
+});
+
+test("adding a bank leaves autopay off", async () => {
+  const w = world(ny("2027-01-05", 10));
+  const ali = await WHO(w, "ali@example.com");
+  await w.b.setup(ali, {});
+  const s = w.stripe.calls.find((c) => c.path === "checkout/sessions").params;
+  assert.equal(s.setup_intent_data.metadata.autopay, "0");
+  const session = Object.values(w.stripe.objects)[0];
+  w.stripe.objects.seti_1 = { id: "seti_1", status: "succeeded", mandate: "mandate_1", metadata: { unit_id: "u3", autopay: "0" },
+    payment_method: { id: "pm_new", us_bank_account: { bank_name: "CHASE", last4: "4242" } } };
+  session.setup_intent = "seti_1";
+  assert.deepEqual(await w.b.confirm(ali, { session: session.id }), { linked: true, autopay: false });
+  const u = w.tables.billing_units[2];
+  assert.deepEqual([u.pm_id, u.autopay], ["pm_new", false]);
+  assert.deepEqual(await w.b.setAutopay(ali, true), { autopay: true });
 });
 
 test("a dispute reopens the invoice and tells the banking holder", async () => {
