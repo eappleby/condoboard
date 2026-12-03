@@ -331,11 +331,11 @@ const L = {
 };
 
 // Everything in an email that names something on the site links to it.
-// The site reads the part after # and opens that tab or record.
+// The site reads the path and opens that tab or record.
 let SITE = DEFAULT_APP_URL;
 function setSite(appUrl?: string | null) { SITE = (appUrl || DEFAULT_APP_URL).replace(/\/$/, ""); }
 function href(path: string): string {
-  return escapeHtml(SITE + "/" + (path ? "#" + path : ""));
+  return escapeHtml(SITE + "/" + (path || ""));
 }
 export function muteUrl(token: string): string { return SITE + "/mute?t=" + encodeURIComponent(token); }
 /** A link that keeps the surrounding text's look. */

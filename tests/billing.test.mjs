@@ -339,7 +339,7 @@ test("paying by card adds the fee, and only for your own apartment", async () =>
   assert.equal(s.line_items[1].price_data.product_data.name, "Card fee");
   assert.equal(s.payment_intent_data.metadata.fee_cents, total - 49195);
   assert.equal(s.payment_intent_data.metadata.method, "card");
-  assert.equal(s.success_url, "https://site.test/?paid={CHECKOUT_SESSION_ID}#mine");
+  assert.equal(s.success_url, "https://site.test/mine?paid={CHECKOUT_SESSION_ID}");
   assert.equal(w.tables.billing_units[2].stripe_customer_id, "cus_1");
   assert.equal(w.tables.billing_invoices[0].status, "open", "open until Stripe says otherwise");
 
@@ -420,7 +420,7 @@ test("linking a bank turns autopay on, a mandate ending turns it off", async () 
   assert.deepEqual([u.pm_id, u.pm_label, u.pm_mandate, u.autopay], ["pm_new", "CHASE ending 4242", "mandate_1", true]);
   const mine = await w.b.me(ali);
   assert.deepEqual(mine.unit, { id: "u3", name: "Ali Bahrampour", apartment: null, autopay: true, bank: "CHASE ending 4242",
-    owners: [{ name: "Ali Bahrampour", email: "ali@example.com" }] });
+    owners: [{ id: "m4", name: "Ali Bahrampour", email: "ali@example.com", phone: null }] });
   assert.equal(mine.role, "owner");
 
   assert.deepEqual(await w.b.setAutopay(ali, false), { autopay: false });
@@ -481,8 +481,9 @@ test("the handler checks who is asking", async () => {
   assert.equal(st, 200);
   assert.deepEqual([me.role, me.manager, me.invoices.length, me.card.percent], ["owner", false, 1, 2.9]);
   assert.deepEqual([me.name, me.email], ["Ali Bahrampour", "ali@example.com"]);
-  assert.deepEqual(me.unit.owners, [{ name: "Ali Bahrampour", email: "ali@example.com" }]);
-  assert.deepEqual(me.contact, { name: "Evan Appleby", email: "evan@example.com" });
+  assert.deepEqual(me.unit.owners, [{ id: "m4", name: "Ali Bahrampour", email: "ali@example.com", phone: null }]);
+  assert.deepEqual(me.contact, { name: "Evan Appleby", email: "evan@example.com", phone: null });
+  assert.equal(me.phone, null);
   assert.deepEqual(me.upcoming.map((u) => u.due_date), ["2027-01-10", "2027-02-10", "2027-03-10"]);
   assert.equal((await call("send", { email: "ali@example.com", body: { invoice: "i1" } }))[0], 403);
   assert.equal((await call("charge", { email: "mitch@example.com", body: { invoice: "i1" } }))[0], 403);
@@ -503,6 +504,27 @@ test("the handler checks who is asking", async () => {
   assert.equal((await call("run", { auth: null }))[0], 200);
 });
 
+test("an owner changes their own name and phone, never their email or anyone else's", async () => {
+  const w = world(ny("2027-01-05", 10));
+  const handle = B.createHandler(w.deps, { webhookSecret: "whsec_t", isService: async () => true });
+  const call = async (route, email, body) => {
+    const r = await handle(new Request("https://x.supabase.co/functions/v1/billing/" + route, { method: body ? "POST" : "GET",
+      headers: { authorization: "Bearer service", "x-372-email": email }, body: body && JSON.stringify(body) }));
+    return [r.status, await r.json()];
+  };
+  const [st, r] = await call("profile", "ali@example.com", { name: "  Ali   B. Bahrampour ", phone: " 718 555 0101 ", email: "new@example.com", id: "m1" });
+  assert.equal(st, 200);
+  assert.deepEqual(r, { name: "Ali B. Bahrampour", phone: "718 555 0101" });
+  const ali = w.tables.board_members.find((m) => m.id === "m4");
+  assert.deepEqual([ali.name, ali.phone, ali.email], ["Ali B. Bahrampour", "718 555 0101", "ali@example.com"]);
+  assert.equal(w.tables.board_members.find((m) => m.id === "m1").name, "Evan Appleby");
+  assert.equal((await call("me", "ali@example.com"))[1].phone, "718 555 0101");
+  assert.deepEqual(await call("profile", "ali@example.com", { name: " ", phone: "" }), [400, { error: "Enter your name." }]);
+  assert.equal((await call("profile", "ali@example.com", { name: "Ali", phone: "1".repeat(41) }))[0], 400);
+  await call("profile", "ali@example.com", { name: "Ali", phone: "" });
+  assert.equal(ali.phone, null);
+});
+
 test("email text has no dashes and escapes names", () => {
   const unit = { id: "u", name: "<b>O'Neil</b>", apartment: null, autopay: false, pm_id: null, pm_label: null };
   const inv = { id: "i", number: 1001, description: "Common charges, January 2027", amount_cents: 41570, due_date: "2027-01-10" };
@@ -510,11 +532,11 @@ test("email text has no dashes and escapes names", () => {
   assert.ok(!m.html.includes("<b>O'Neil"));
   assert.match(m.html, /Hi Sam,/);
   const plain = B.toPlain(m.html);
-  assert.match(plain, /Pay now: https:\/\/site\.test\/#mine/);
+  assert.match(plain, /Pay now: https:\/\/site\.test\/mine/);
   // What the board is sent opens the board's view.
   const alert = B.managerEmail({ name: "Sam", email: "s@example.com" }, "A", "B", "https://site.test");
-  assert.match(B.toPlain(alert.html), /Open billing: https:\/\/site\.test\/#billing/);
-  assert.ok(!alert.html.includes("#mine"));
+  assert.match(B.toPlain(alert.html), /Open billing: https:\/\/site\.test\/billing/);
+  assert.ok(!alert.html.includes("/mine"));
   for (const text of [plain, m.subject]) assert.ok(!/[\u2013\u2014]| - /.test(text), text);
 });
 

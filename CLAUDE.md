@@ -164,7 +164,7 @@ lists the primary first. The email shows a vendor's primary contact through
 A responsibility can also point at the account or city portal it is done
 through, with `responsibilities.account_id`, chosen in its dialog next to
 Status. On the Responsibilities table, `refLinks()` names the vendor and
-account under the title as `#vendor/<id>` and `#account/<id>` links, which
+account under the title as `/vendor/<id>` and `/account/<id>` links, which
 `route()` turns into that record's dialog. Deleting an account clears it.
 
 **Passwords live in `account_secrets`, never in `accounts`.** It has row
@@ -198,6 +198,9 @@ reinterpretation:
 
 **Tables.** `billing_units` is one row per apartment, with Stripe's
 customer id and the linked bank as `pm_id`, `pm_label` and `pm_mandate`.
+Only the owner sees the bank's name. The board's Apartments table and the
+apartment's dialog say only whether autopay is on, through
+`autopayLabel()`, by Evan's choice on 2026-12-02.
 People are tied to an apartment by `board_members.billing_unit_id`, set from
 the apartment's dialog. An apartment's owners and number are its people,
 by Evan's rule that billing follows what is editable on the site:
@@ -308,7 +311,7 @@ board's view is the counters and, under them, four tabs: Apartments,
 Invoices, Repeating charges and Settings. Evan asked for the tabs on
 2026-12-01, because one long page was hard to manage. `setBillTab()` shows
 one panel, `BILL_TABS` names them, and the address carries the tab as
-`#billing/invoices`, with plain `#billing` for Apartments. They are a
+`/billing/invoices`, with plain `/billing` for Apartments. They are a
 `tablist`: the arrow keys, Home and End move between them, and only the
 tab in use is a Tab stop. They use `.subtab`, not `.tab`, which
 `showView()` owns. Put a new billing section on a tab of its own, not under
@@ -317,7 +320,7 @@ another one. The owner's view is
 with the apartment and balance, then four tabs, Upcoming, Invoices,
 Payments and Account, which Evan asked for on 2026-12-02. They work like
 the board's: `MINE_TABS`, `setMineTab()`, a `tablist` with arrow keys, and
-the address `#mine/<tab>`, with plain `#mine` for Upcoming, since the
+the address `/mine/<tab>`, with plain `/mine` for Upcoming, since the
 emails link there. `renderMine()` rebuilds them all on each render and
 `mineTab` survives it. Upcoming is the unpaid invoices with their pay
 buttons, then `ME.upcoming`, from `upcomingCharges()` in the billing
@@ -333,18 +336,33 @@ with its payments, the pay buttons while it is open, and Print.
 Download CSV, built in the browser by `downloadPaymentsCsv()`. Account is
 autopay, the owners from `ME.unit.owners` and the billing contact from
 `ME.contact`, the banking holder, which `/me` sends because an owner
-cannot read the People tab. `billAction()` handles every button on the
+cannot read the People tab, each with email and phone. Your details
+changes the signed in person's own name and phone through `/profile`,
+`saveProfile()` in the function, which writes only their own
+`board_members` row, found from the Access email. The email is shown but
+not editable, by Evan's choice on 2026-12-02: it is the sign in, and
+Access only lets in the emails on its list, so the board changes it on the
+People tab. A new name reaches the apartment through the
+`board_members_sync_units` trigger, and a board member's copy of the
+People tab is patched at once. The autopay switch is disabled while its
+change saves, with Saving in the toast, since a second click used to race
+the first. The page shows the new state as soon as the function answers
+and reloads in the background. `renderMine()` puts focus back on the
+control that had it, by id, after any rebuild. Pay by bank, Pay by card
+and Set up autopay show Processing... in the toast at once, as Evan asked,
+since the function and Stripe can take a few seconds. `toast()` takes a
+third argument that keeps such a message up until the next toast. `billAction()` handles every button on the
 page and in the invoice dialog. Coming back from Stripe, `finishReturn()` opens Account
 after a bank was linked, so autopay shows, and Upcoming after a payment. An owner
 who is not on the board only ever gets the second. A board member tied to
 an apartment gets Board member and Apartment owner in the account menu,
 where Evan asked for the switch to live: `setOwnerView()` flips `viewAs`,
 and `ownerView()` puts `owner-mode` on the body, which hides the tabs, so
-the menu is the way back, to the tab they left. The address reads `#mine`
+the menu is the way back, to the tab they left. The address reads `/mine`
 there. `route()` opens it, and leaves
-it for any other address. Stripe sends people back to `#mine`, and the
+it for any other address. Stripe sends people back to `/mine`, and the
 emails to owners link to it, while the emails to the board link to
-`#billing`, through `to` in `noteHtml()`. The apartment's dialog ties
+`/billing`, through `to` in `noteHtml()`. The apartment's dialog ties
 people to it. Its Add a person fields add a resident, or a non-resident
 owner with Lives in the building unticked, or tie the person who already
 has that email. A person with no email can be added, as a co-owner who
@@ -471,10 +489,10 @@ current one, from the 21st it rolls to the next, through `coveredMonths()`.
 If that rule changes, change README.md too.
 
 Everything in an email that names something on the site links to it,
-through `a(path, inner)` and `href(path)`, which build `APP_URL/#path`:
-the logo to the home page, counters to `#dashboard` or `#tasks`, each
-responsibility to `#task/<id>`, each person to `#member/<id>`, each schedule
-to `#schedule/<id>`. `setSite()` sets the address at the top of each
+through `a(path, inner)` and `href(path)`, which build `APP_URL/path`:
+the logo to the home page, counters to `/dashboard` or `/tasks`, each
+responsibility to `/task/<id>`, each person to `/member/<id>`, each schedule
+to `/schedule/<id>`. `setSite()` sets the address at the top of each
 builder.
 
 The look copies the site: the same red, amber, blue and green, pills, cards
@@ -511,12 +529,24 @@ and the gap from 4px to 2px.
 small breakpoint shows as horizontal overflow rather than a second row. The
 tabs exist twice in the markup, once in the top bar and once in the sidebar,
 and `showView()` keeps both copies in sync by `data-tab`. `showView()` also
-writes the tab to the address as `#name`, and `route()` reads it on load and
-on `hashchange`: `#tasks` opens a tab, and `#task/<id>` (also vendor,
-account, member, role, fixture, schedule) opens the tab with that record's
-dialog on top, including `#invoice/<id>`. `ROUTES` maps each kind.
-`#billing/<tab>` opens a tab inside Billing. The emails' links depend on this, so
-keep the names stable. The logo and name in both places are a `.brand-home`
+writes the tab to the address as a path, `/name`, with plain `/` for the
+dashboard, through `setAddress()`, and `route()` reads it on load and on
+`popstate`: `/tasks` opens a tab, and `/task/<id>` (also vendor, account,
+member, role, fixture, schedule) opens the tab with that record's dialog on
+top, including `/invoice/<id>`. `ROUTES` maps each kind. `/billing/<tab>`
+opens a tab inside Billing and `/mine/<tab>` one of the owner's. The
+emails' links depend on this, so keep the names stable. Evan asked on
+2026-12-02 for paths instead of `#`, so a reload stays put. Cloudflare
+Pages serves `index.html` for any path that is not a file because the site
+has no `404.html`: never add one. Every file the page loads is on an
+absolute address, such as `/style.css`, or it would break under
+`/billing/invoices`. A route name must not be a file, a folder, `api`,
+`mute` or `cdn-cgi`. Links inside the site carry `data-route` and change
+the address with `pushState` instead of reloading. Emails sent before the
+change link to `#tasks` and the like: `adoptOldHash()` turns a `#` that
+names a route into the path, on load, on `popstate` (which a new `#` fires
+before `hashchange`) and on `hashchange`, and leaves any other `#`, such
+as the skip link's, alone. The logo and name in both places are a `.brand-home`
 link back to the dashboard. Escape closes a dialog first and only falls
 through to the sidebar when no dialog is open. The sidebar is unhidden
 before the `open` class is added on the next frame, otherwise the slide in
@@ -584,7 +614,7 @@ The People tab, renamed from Board by Evan on 2026-12-02 because it holds
 residents and owners as well, has a Roles grid, a Board members grid and,
 when there are any, Residents and Non-resident owners grids. Inside it is
 still `board`: `data-tab`, `#view-board`, `renderMembers()`. Its address is
-`#people`, and `route()` still takes `#board` for older links. Add resident or
+`/people`, and `route()` still takes `/board` for older links. Add resident or
 owner and Add board member open the same dialog with the "On the board" box
 unticked or ticked. The title follows the boxes: board member, resident, or non-resident owner when "Lives in the building" is unticked. A role
 card is the role and its holder, and opens the role modal. A person tile is
@@ -730,7 +760,7 @@ The apartment is stored as a bare number, since "Apt" is implied, and
   check constraint, `RECUR_LABEL`, `RECUR_MONTHS`, and the select in
   `index.html`.
 * The tab that edits `reminder_settings` is labeled Notifications, with
-  `data-tab="notifications"` and `#notifications`. Its functions keep the
+  `data-tab="notifications"` and `/notifications`. Its functions keep the
   old Settings names, such as `renderSettings()`.
 * Every email preview goes through `showPreviewEmail()`, which swaps in a
   new copy of `#sf-preview-frame` each time. Chrome showed a second email in
@@ -757,8 +787,9 @@ The apartment is stored as a bare number, since "Apt" is implied, and
 
 ## Testing
 
-Serve locally with `python3 -m http.server` and drive demo mode with
-Playwright. In demo mode a reload
+Serve locally with `python3 tests/serve.py 8000`, which answers any path
+that is not a file with `index.html` as Pages does, and drive demo mode
+with Playwright. `python3 -m http.server` breaks on any address but `/`. In demo mode a reload
 resets the data, so move between tabs by clicking them.
 
 `node --experimental-strip-types --test tests/*.test.mjs` runs the tests
@@ -789,7 +820,7 @@ address, add, edit, void and record a payment on an
 invoice, a repeating charge and its amounts, who can sign in for an
 apartment and adding a person there, the settings confirmations, the
 account menu by mouse and by keyboard, its switch to the owner's view and
-back, `#mine`, pay by bank and by card, autopay on and off, the owner's
+back, `/mine`, pay by bank and by card, autopay on and off, the owner's
 four tabs by mouse, keyboard and address, the invoice dialog, sorting,
 the CSV download, owners and billing contact), document
 reorder and rename round trips,

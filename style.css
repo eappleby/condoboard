@@ -453,6 +453,8 @@ textarea.input { min-height: 80px; }
 .switch-row input {
   width: 26px; height: 26px; margin: 2px 0 0; flex: 0 0 auto; accent-color: var(--primary);
 }
+/* Disabled while a change is being saved. */
+.switch-row:has(input:disabled) { cursor: progress; opacity: .7; }
 
 .settings-actions { display: flex; gap: 12px; flex-wrap: wrap; }
 
@@ -655,6 +657,9 @@ body:not(.is-manager) .manager-only { display: none !important; }
 #mine-payment-table tbody tr, .table-years tbody tr { cursor: default; }
 .table-years { min-width: 0; }
 .year-wrap { max-width: 460px; }
+.mine-profile { display: flex; flex-direction: column; gap: 16px; margin-top: 12px; }
+.mine-email { display: flex; flex-direction: column; gap: 2px; }
+.mine-email-lbl { font-size: 15px; font-weight: 600; }
 .receipt { margin: 0; display: grid; gap: 10px; }
 .receipt > div { display: flex; gap: 16px; }
 .receipt dt { flex: 0 0 110px; color: var(--text-soft); }

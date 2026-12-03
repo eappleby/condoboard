@@ -103,6 +103,7 @@ test("an owner reaches the billing function and nothing else", async () => {
   assert.equal(upstream.length, 0);
   assert.equal((await call("ali@x.com", "GET", "functions/v1/billing/me"))[0], 200);
   assert.equal((await call("ali@x.com", "POST", "functions/v1/billing/pay"))[0], 200);
+  assert.equal((await call("ali@x.com", "POST", "functions/v1/billing/profile"))[0], 200);
   assert.equal(upstream[0].url, "https://proj.supabase.co/functions/v1/billing/me");
   assert.equal(upstream[0].headers["x-372-email"], "ali@x.com");
   assert.equal(upstream[0].headers["x-372-admin"], undefined);

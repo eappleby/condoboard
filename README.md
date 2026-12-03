@@ -92,8 +92,14 @@ sample data and nothing is saved.
   dates and payments and a Print button for the owner's records. Payments
   lists every payment, totals what reached the building and the card fees
   for each year, and downloads as a CSV file. Account links a bank for
-  autopay or removes it, and lists the apartment's owners and the billing
-  contact, who is the banking holder.
+  autopay or removes it, changes the owner's own name and phone, and lists
+  the apartment's owners and the billing contact, who is the banking
+  holder. The email is the sign in, so the board changes it on the People
+  tab. The board sees only whether autopay is on, never the owner's bank.
+* **Addresses.** Every tab and record has its own address, such as
+  `/tasks`, `/billing/invoices` or `/task/<id>`, so a reload stays put
+  and a link opens the right place. Links in older emails that use `#`
+  still work.
 * **Account menu.** The picture at the right of the top bar, from Gravatar
   or else the person's initials. A board member who owns an apartment
   switches there between Board member and Apartment owner, and the second
@@ -168,7 +174,7 @@ is set to On. They have no mute link, since they are bills:
 * **Invoice.** From 9AM on the day an invoice is made, to everyone tied to
   the apartment. It says whether autopay will take it and from which bank,
   or links to the site to pay. Links in an owner's emails open their own
-  apartment, at `#mine`.
+  apartment, at `/mine`.
 * **Receipt** and **Payment failed.** When Stripe reports the result. A
   failure also goes to the banking holder.
 * **Past due.** 1, 3 and 7 days after the due date.

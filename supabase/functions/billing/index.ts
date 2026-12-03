@@ -382,7 +382,7 @@ export function toPlain(html: string): string {
   return html
     .replace(/<a [^>]*href="([^"]*)"[^>]*>([\s\S]*?)<\/a>/g, (_m, url, text) => {
       const t = text.replace(/<br\s*\/?>/g, " ").replace(/<[^>]+>/g, "").trim();
-      return /#(billing|mine)$/.test(url) && t ? `${t}: ${url.replace(/&amp;/g, "&")}` : t;
+      return /\/(billing|mine)$/.test(url) && t ? `${t}: ${url.replace(/&amp;/g, "&")}` : t;
     })
     .replace(/<br\s*\/?>/g, "\n")
     .replace(/<\/(p|div|tr|h2|table)>/g, "\n")
@@ -414,7 +414,7 @@ type Note = {
 
 export function noteHtml(n: Note): string {
   const site = n.site.replace(/\/$/, "");
-  const billing = escapeHtml(site + "/#" + (n.to || "mine"));
+  const billing = escapeHtml(site + "/" + (n.to || "mine"));
   const home = escapeHtml(site + "/");
   const c = TONE[n.tone];
   const link = (href: string, inner: string) => `<a href="${href}" style="color:inherit;text-decoration:none">${inner}</a>`;
@@ -682,17 +682,19 @@ export function createBilling(deps: Deps) {
     // read the People tab.
     const owners = unit ? await db.select("board_members", { eq: { billing_unit_id: unit.id }, order: "name.asc" }) : [];
     const contact = unit ? await manager() : null;
+    const self = who.memberId ? (await db.select("board_members", { eq: { id: who.memberId } }))[0] : null;
     return {
       role: who.board ? "board" : "owner", manager: who.manager, name: who.name, email: who.email, member_id: who.memberId,
+      phone: (self && self.phone) || null,
       enabled: !!s.enabled,
       card: { enabled: !!s.cards_enabled, percent: Number(s.card_percent), fixed_cents: Number(s.card_fixed_cents) },
       unit: unit && {
         id: unit.id, name: unit.name, apartment: unit.apartment,
         autopay: onAutopay(unit), bank: unit.pm_id ? unit.pm_label || "Bank account" : null,
-        owners: owners.map((p: Person) => ({ name: p.name, email: p.email || null })),
+        owners: owners.map((p: any) => ({ id: p.id, name: p.name, email: p.email || null, phone: p.phone || null })),
       },
       upcoming: unit ? upcomingCharges(plans, amounts, all, unit.id, today()) : [],
-      contact: contact && { name: contact.name, email: contact.email || null },
+      contact: contact && { name: contact.name, email: contact.email || null, phone: (contact as any).phone || null },
       invoices: invoices.map((i: Invoice) => ({
         id: i.id, number: i.number, description: i.description, amount_cents: i.amount_cents,
         issued_on: i.issued_on, due_date: i.due_date, status: i.status, paid_on: i.paid_on,
@@ -730,8 +732,8 @@ export function createBilling(deps: Deps) {
       payment_method_options: { us_bank_account: { financial_connections: { permissions: ["payment_method"] } } },
       setup_intent_data: { metadata: { unit_id: unit.id } },
       metadata: { unit_id: unit.id },
-      success_url: site + "/?linked={CHECKOUT_SESSION_ID}#mine",
-      cancel_url: site + "/#mine",
+      success_url: site + "/mine?linked={CHECKOUT_SESSION_ID}",
+      cancel_url: site + "/mine",
     });
     return { url: s.url };
   }
@@ -768,6 +770,27 @@ export function createBilling(deps: Deps) {
     const pm = typeof si.payment_method === "object" ? si.payment_method : null;
     await saveBank(unit, pm ? pm.id : si.payment_method, si.mandate ? String(si.mandate.id || si.mandate) : null, true, pm);
     return { linked: true };
+  }
+
+  // ---------- the signed in person's own details ----------
+
+  /**
+   * Changes the signed in person's own name and phone. The email is not
+   * changed here, since it is the sign in: Cloudflare Access lets in only
+   * the emails on its list, so a board member changes it on the People tab.
+   * A new name reaches the apartment through the board_members_sync_units
+   * trigger.
+   */
+  async function saveProfile(who: Who, body: any) {
+    if (!who.memberId) throw new UserError("This login is not on the People tab.", 403);
+    const name = String(body.name ?? "").trim().replace(/\s+/g, " ");
+    const phone = String(body.phone ?? "").trim();
+    if (!name) throw new UserError("Enter your name.");
+    if (name.length > 120) throw new UserError("That name is too long.");
+    if (phone.length > 40) throw new UserError("That phone number is too long.");
+    const rows = await db.update("board_members", { name, phone: phone || null }, { eq: { id: who.memberId } });
+    if (!rows.length) throw new UserError("This login is not on the People tab.", 403);
+    return { name, phone: phone || null };
   }
 
   async function setAutopay(who: Who, on: boolean) {
@@ -934,8 +957,8 @@ export function createBilling(deps: Deps) {
         line_items: lineItems(invs, fee),
         payment_intent_data: { metadata: { ...meta, method: "card", fee_cents: fee } },
         metadata: meta,
-        success_url: site + "/?paid={CHECKOUT_SESSION_ID}#mine",
-        cancel_url: site + "/#mine",
+        success_url: site + "/mine?paid={CHECKOUT_SESSION_ID}",
+        cancel_url: site + "/mine",
       });
       return { url: session.url };
     }
@@ -959,8 +982,8 @@ export function createBilling(deps: Deps) {
       line_items: lineItems(invs, 0),
       payment_intent_data: { setup_future_usage: "off_session", metadata: { ...meta, method: "bank", fee_cents: 0 } },
       metadata: meta,
-      success_url: site + "/?paid={CHECKOUT_SESSION_ID}#mine",
-      cancel_url: site + "/#mine",
+      success_url: site + "/mine?paid={CHECKOUT_SESSION_ID}",
+      cancel_url: site + "/mine",
     });
     return { url: session.url };
   }
@@ -1239,7 +1262,7 @@ export function createBilling(deps: Deps) {
   }
 
   return {
-    whoFor, me, setup, pay, confirm, setAutopay, forget, charge, sendInvoice, preview,
+    whoFor, me, setup, pay, confirm, setAutopay, forget, saveProfile, charge, sendInvoice, preview,
     handleEvent, syncPaymentIntent, syncSetupIntent, run,
   };
 }
@@ -1297,6 +1320,7 @@ export function createHandler(deps: Deps, env: Env) {
         case "confirm": return json(await b.confirm(who, body));
         case "autopay": return json(await b.setAutopay(who, !!body.on));
         case "forget": return json(await b.forget(who));
+        case "profile": return json(await b.saveProfile(who, body));
         case "charge": return json(await b.charge(who, body));
         case "send": return json(await b.sendInvoice(who, body));
       }

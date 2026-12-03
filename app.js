@@ -408,13 +408,15 @@
   }
 
   let toastTimer = null;
-  function toast(msg, isErr) {
+  // A toast hides itself after four seconds, unless it says something is
+  // under way, such as Processing, which stays until the next toast.
+  function toast(msg, isErr, stay) {
     const el = $("toast");
     el.textContent = msg;
     el.className = "toast" + (isErr ? " err" : "");
     el.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { el.hidden = true; }, 4000);
+    if (!stay) toastTimer = setTimeout(() => { el.hidden = true; }, 4000);
   }
   function fail(err) {
     console.error(err);
@@ -605,8 +607,8 @@
     const v = vendorById(t.vendor_id);
     const a = accountById(t.account_id);
     const bits = [];
-    if (v) bits.push('<span class="t-ref"><span class="t-ref-lbl">Vendor</span> <a href="#vendor/' + v.id + '">' + esc(v.name) + "</a></span>");
-    if (a) bits.push('<span class="t-ref"><span class="t-ref-lbl">Account</span> <a href="#account/' + a.id + '">' + esc(a.name) + "</a></span>");
+    if (v) bits.push('<span class="t-ref"><span class="t-ref-lbl">Vendor</span> <a href="/vendor/' + v.id + '" data-route>' + esc(v.name) + "</a></span>");
+    if (a) bits.push('<span class="t-ref"><span class="t-ref-lbl">Account</span> <a href="/account/' + a.id + '" data-route>' + esc(a.name) + "</a></span>");
     return bits.length ? '<div class="t-refs">' + bits.join("") + "</div>" : "";
   }
 
@@ -2253,12 +2255,14 @@
       .sort((a, b) => b.due_date.localeCompare(a.due_date));
     return {
       role: as === "owner" ? "owner" : "board", manager: as !== "owner" && as !== "board",
-      name: S.members[0].name, email: S.members[0].email, member_id: S.members[0].id,
+      name: S.members[0].name, email: S.members[0].email, member_id: S.members[0].id, phone: S.members[0].phone || null,
       enabled: !!S.billing.enabled, card: { enabled: !!S.billing.cards_enabled, percent: 2.9, fixed_cents: 30 },
       unit: { id: u.id, name: u.name, apartment: u.apartment, autopay: !!(u.autopay && u.pm_id), bank: u.pm_id ? u.pm_label : null,
-        owners: peopleOfUnit(u.id).map((m) => ({ name: m.name, email: m.email || null })).sort((a, b) => a.name.localeCompare(b.name)) },
+        owners: peopleOfUnit(u.id).map((m) => ({ id: m.id, name: m.name, email: m.email || null, phone: m.phone || null }))
+          .sort((a, b) => a.name.localeCompare(b.name)) },
       invoices, payments: S.payments.filter((p) => p.unit_id === u.id),
-      upcoming: demoUpcoming(u), contact: managerMember() && { name: managerMember().name, email: managerMember().email || null },
+      upcoming: demoUpcoming(u),
+      contact: managerMember() && { name: managerMember().name, email: managerMember().email || null, phone: managerMember().phone || null },
     };
   }
   // A rough copy of upcomingCharges() in the billing function, for demo
@@ -2299,6 +2303,13 @@
     if (route === "pay") settle(body.invoices || [], body.method === "card" ? "card" : "bank");
     if (route === "charge") settle([body.invoice], "bank");
     if (route === "send") return { sent: 1, to: ["owner@example.com"] };
+    if (route === "profile") {
+      const name = String(body.name || "").trim();
+      if (!name) throw new Error("Enter your name.");
+      Object.assign(S.members[0], { name, phone: String(body.phone || "").trim() || null });
+      syncUnits();
+      return { name, phone: S.members[0].phone };
+    }
     if (route === "preview") return { note: "Connect Supabase to build the real email.", html: "" };
     return route === "me" ? demoMe() : {};
   }
@@ -2440,16 +2451,33 @@
   function mineAccount(u) {
     const owners = u.owners || [];
     const mail = (p) => p.email ? '<a href="mailto:' + esc(p.email) + '">' + esc(p.email) + "</a>" : '<span class="muted">No email</span>';
+    const phone = (p) => p.phone ? '<div class="contact-line"><a href="tel:' + esc(String(p.phone).replace(/[^\d+]/g, "")) + '">' +
+      esc(p.phone) + "</a></div>" : "";
+    const person = (p) => '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(p.name) + "</div>" +
+      '<div class="contact-line">' + mail(p) + "</div>" + phone(p) + "</div></li>";
+    // The email is the sign in, which Cloudflare Access checks against its
+    // own list, so it is shown here and changed by the board.
+    const details = ME.member_id
+      ? '<h3 class="bill-sub">Your details</h3><form id="mine-profile" class="mine-profile" novalidate>' +
+        '<div class="field-row">' +
+          '<label class="field"><span>Name <span class="req">(required)</span></span>' +
+            '<input class="input" id="mp-name" required maxlength="120" autocomplete="name" value="' + esc(ME.name || "") + '"></label>' +
+          '<label class="field"><span>Phone</span>' +
+            '<input class="input" id="mp-phone" type="tel" maxlength="40" autocomplete="tel" value="' + esc(ME.phone || "") + '"></label>' +
+        "</div>" +
+        '<div class="mine-email"><span class="mine-email-lbl">Email</span><span>' + esc(ME.email || "") + "</span>" +
+          '<span class="muted">To change it, ask the billing contact.</span></div>' +
+        '<div><button type="submit" class="btn btn-primary" id="mp-save">Save</button></div></form>'
+      : "";
     return '<section class="bill-panel tone-blue"><h3 class="bill-sub bill-sub-first">Autopay</h3>' +
       '<div class="bill-auto">' + (u.bank
         ? '<label class="switch-row"><input type="checkbox" id="bill-autopay"' + (u.autopay ? " checked" : "") + ">" +
           "<span><b>Autopay</b><br><span class=\"muted\">" + esc(u.bank) + ", on each due date</span></span></label>" +
           '<button type="button" class="btn" data-bill="forget">Remove bank</button>'
         : '<button type="button" class="btn btn-primary" data-bill="setup">Set up autopay</button>') + "</div>" +
-      (owners.length ? '<h3 class="bill-sub">Owners</h3><ul class="bill-list">' + owners.map((p) =>
-        '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(p.name) + "</div><div class=\"contact-line\">" + mail(p) + "</div></div></li>").join("") + "</ul>" : "") +
-      (ME.contact ? '<h3 class="bill-sub">Billing contact</h3><ul class="bill-list"><li class="bill-row"><div class="bill-what">' +
-        '<div class="t-title">' + esc(ME.contact.name) + "</div><div class=\"contact-line\">" + mail(ME.contact) + "</div></div></li></ul>" : "") +
+      details +
+      (owners.length ? '<h3 class="bill-sub">Owners</h3><ul class="bill-list">' + owners.map(person).join("") + "</ul>" : "") +
+      (ME.contact ? '<h3 class="bill-sub">Billing contact</h3><ul class="bill-list">' + person(ME.contact) + "</ul>" : "") +
       "</section>";
   }
 
@@ -2465,6 +2493,9 @@
     const late = owed.some((i) => invoiceState(i) === "pastdue");
     const label = unitLabel(u);
     const panels = { upcoming: mineUpcoming(u), invoices: mineInvoices(), payments: minePayments(), account: mineAccount(u) };
+    // A reload after a save rebuilds the page, so focus goes back to the
+    // control that had it, found by its id.
+    const had = el.contains(document.activeElement) && document.activeElement.id;
     el.innerHTML = '<section class="bill-panel bill-top tone-blue" aria-label="' + esc(label) + '">' +
       '<div class="bill-head"><div><h2>' + esc(label) + "</h2>" +
         (label !== u.name ? '<div class="sub">' + esc(u.name) + "</div>" : "") + "</div>" +
@@ -2477,6 +2508,7 @@
         ">" +
         (t === "upcoming" ? '<section class="bill-panel tone-blue">' + panels[t] + "</section>" : panels[t]) + "</div>").join("");
     setMineTab(mineTab);
+    if (had && $(had)) $(had).focus();
   }
 
   // One invoice, for the owner: what it was for, its dates and payments,
@@ -2488,7 +2520,7 @@
     const row = (k, v) => "<div><dt>" + k + "</dt><dd>" + v + "</dd></div>";
     $("mine-invoice-title").textContent = "Invoice " + i.number;
     $("mine-invoice-body").innerHTML =
-      '<div class="print-only receipt-brand"><img src="logo.svg" width="40" height="40" alt=""> 372 12th</div>' +
+      '<div class="print-only receipt-brand"><img src="/logo.svg" width="40" height="40" alt=""> 372 12th</div>' +
       '<dl class="receipt">' + row("For", esc(i.description)) + row("Apartment", esc(unitLabel(u) + (unitLabel(u) !== u.name ? ", " + u.name : ""))) +
         (i.issued_on ? row("Issued", esc(fmtDate(i.issued_on))) : "") + row("Due", esc(fmtDate(i.due_date))) +
         row("Amount", "<b>" + esc(fmtCents(i.amount_cents)) + "</b>") +
@@ -2561,6 +2593,7 @@
     b.disabled = true;
     try {
       if (what === "setup") {
+        toast("Processing...", false, true);
         if (!(await leaveForStripe("setup", {}))) { await refreshBilling(); toast("Bank linked. Autopay is on."); }
       } else if (what === "forget") {
         if (confirm("Remove " + ME.unit.bank + "? Autopay turns off.")) { await billingCall("forget", {}); await refreshBilling(); toast("Bank removed."); }
@@ -2568,9 +2601,11 @@
         const total = cardTotal(inv.amount_cents);
         const ok = confirm("Pay " + fmtCents(total) + " by card? That is " + fmtCents(inv.amount_cents) + " plus a card fee of " +
           fmtCents(total - inv.amount_cents) + ". Paying by bank has no fee.");
+        if (ok) toast("Processing...", false, true);
         if (ok && !(await leaveForStripe("pay", { invoices: [inv.id], method: "card" }))) { await refreshBilling(); toast("Paid."); }
       } else if (what === "bank" && inv) {
         const ok = !ME.unit.bank || confirm("Take " + fmtCents(inv.amount_cents) + " from " + ME.unit.bank + "?");
+        if (ok) toast("Processing...", false, true);
         if (ok && !(await leaveForStripe("pay", { invoices: [inv.id], method: "bank" }))) {
           await refreshBilling();
           toast("Payment started. It shows as processing until the bank completes it.");
@@ -2589,13 +2624,48 @@
       : (at + (e.key === "ArrowRight" ? 1 : -1) + n) % n], true);
   });
   onSortClick($("billing-mine"), (table) => (table.id === "mine-invoice-table" ? mineInvoiceSort : minePaymentSort), renderMine);
+  // Saving the person's own name and phone, through the billing function,
+  // since an owner cannot write to the People tab. A board member's copy of
+  // the People tab is patched too, so it shows the change at once.
+  $("billing-mine").addEventListener("submit", async (e) => {
+    if (e.target.id !== "mine-profile") return;
+    e.preventDefault();
+    const name = $("mp-name").value.trim().replace(/\s+/g, " ");
+    const phone = $("mp-phone").value.trim();
+    if (!name) { toast("Enter your name.", true); $("mp-name").focus(); return; }
+    $("mp-save").disabled = true;
+    try {
+      const r = await billingCall("profile", { name, phone });
+      const m = ME.member_id && memberById(ME.member_id);
+      if (m) { m.name = r.name; m.phone = r.phone; syncUnits(); }
+      await refreshBilling();
+      if (m && !ownerMode()) renderAll();
+      toast("Saved.");
+      if ($("mp-save")) $("mp-save").focus();
+    } catch (err) { billFail(err); if ($("mp-save")) $("mp-save").disabled = false; }
+  });
+  // The switch is disabled while the change is saved, with Saving in the
+  // toast, so a second click cannot race the first. The page shows the new
+  // state as soon as the function answers, then reloads in the background.
   $("billing-mine").addEventListener("change", async (e) => {
     if (e.target.id !== "bill-autopay") return;
+    const on = e.target.checked;
+    e.target.disabled = true;
+    toast("Saving", false, true);
     try {
-      await billingCall("autopay", { on: e.target.checked });
+      await billingCall("autopay", { on });
+      ME.unit.autopay = on;
+      const u = unitById(ME.unit.id);
+      if (u) u.autopay = on;
+      renderBilling();
+      toast(on ? "Autopay is on." : "Autopay is off.");
+      if ($("bill-autopay")) $("bill-autopay").focus();
+      refreshBilling().catch(() => {});
+    } catch (err) {
+      fail(err);
       await refreshBilling();
-      toast(e.target.checked ? "Autopay is on." : "Autopay is off.");
-    } catch (err) { fail(err); await refreshBilling(); }
+      if ($("bill-autopay")) $("bill-autopay").focus();
+    }
   });
 
   // The person is back from Stripe. The address says which page they were on.
@@ -2604,7 +2674,7 @@
     const kind = q.has("paid") ? "paid" : q.has("linked") ? "linked" : null;
     if (!kind) return null;
     const session = q.get(kind);
-    try { history.replaceState(null, "", location.pathname + "#mine"); } catch (e) { /* file:// in some browsers */ }
+    try { history.replaceState(null, "", "/mine"); } catch (e) { /* file:// in some browsers */ }
     return { kind, session };
   }
   async function finishReturn(back) {
@@ -2668,7 +2738,8 @@
 
   const unitSort = { key: null, dir: 1 };
   function autopayLabel(u) {
-    return u.pm_id ? (u.autopay ? u.pm_label || "On" : "Off, " + (u.pm_label || "bank linked")) : "Off";
+    // The board sees only On or Off, never the owner's bank, by Evan's choice.
+    return u.pm_id && u.autopay ? "On" : "Off";
   }
   function renderUnits() {
     const monthly = new Set(S.plans.filter((p) => p.active !== false && p.frequency === "monthly" && planNextDue(p)).map((p) => p.id));
@@ -2845,7 +2916,7 @@
     $("uf-new-email").value = "";
     $("uf-new-lives").checked = true;
     $("uf-bank").textContent = u.pm_id
-      ? (u.autopay ? "Autopay from " : "Autopay is off. Linked to ") + (u.pm_label || "a bank account") + "."
+      ? (u.autopay ? "Autopay is on." : "Autopay is off. A bank account is linked.")
       : "No bank account linked.";
     lockForm("unit-form", !isManager());
     openModal("unit-modal");
@@ -3026,8 +3097,7 @@
     inv.emailed_at = new Date().toISOString();
   }, "Emailed."));
   $("if-charge").addEventListener("click", () => invoiceAction(async (inv) => {
-    const u = unitById(inv.unit_id);
-    if (!confirm("Take " + fmtCents(inv.amount_cents) + " from " + (u.pm_label || "the linked bank account") + " now?")) return false;
+    if (!confirm("Take " + fmtCents(inv.amount_cents) + " from the linked bank account now?")) return false;
     await billingCall("charge", { invoice: inv.id });
   }, "Payment started."));
 
@@ -3271,14 +3341,15 @@
     VIEWS.forEach((v) => { $("view-" + v).hidden = v !== name; });
     // Keep the address in step so a tab can be linked to and reloaded.
     // The People tab is still "board" inside, its name before 2026-12-02.
+    // The dashboard is plain "/".
     const tag = name === "board" ? "people" : name !== "billing" ? name
       : ownerView() ? (mineTab === "upcoming" ? "mine" : "mine/" + mineTab)
       : billTab === "units" ? "billing" : "billing/" + billTab;
-    try { history.replaceState(null, "", "#" + tag); } catch (e) { /* file:// in some browsers */ }
+    setAddress(tag === "dashboard" ? "" : tag);
   }
 
-  // Links into the site, used by the monthly email. "#vendors" opens a tab,
-  // and "#vendor/<id>" opens that tab with the record's dialog on top.
+  // Links into the site, used by the emails. "/vendors" opens a tab, and
+  // "/vendor/<id>" opens that tab with the record's dialog on top.
   const ROUTES = {
     task: ["tasks", (id) => S.tasks.find((x) => x.id === id), (x) => openTaskModal(x)],
     vendor: ["vendors", (id) => vendorById(id), (x) => openVendorModal(x)],
@@ -3289,12 +3360,31 @@
     schedule: ["schedules", (id) => S.schedules.find((y) => y.id === id), (x) => openScheduleModal(x)],
     invoice: ["billing", (id) => S.invoices.find((y) => y.id === id), (x) => { setBillTab("invoices"); openInvoiceModal(x); }],
   };
+  // Addresses are paths, such as /tasks, /billing/invoices or /task/<id>,
+  // since Evan wanted a reload to stay put without a "#". Cloudflare Pages
+  // serves index.html for any path that is not a file, because the site has
+  // no 404.html, so do not add one, and keep every file the page loads on
+  // an absolute address. Emails sent before 2026-12-02 link to "#tasks"
+  // and the like, which adoptOldHash() turns into the path. A "#" that is
+  // not a route, such as the skip link's "#main", is left alone.
+  const ROUTE_KINDS = new Set([...VIEWS, "people", "mine", ...Object.keys(ROUTES)]);
+  function setAddress(path) {
+    try { history.replaceState(null, "", "/" + path + location.search); } catch (e) { /* file:// in some browsers */ }
+  }
+  function adoptOldHash() {
+    const h = decodeURIComponent(location.hash.replace(/^#/, ""));
+    if (!h || !ROUTE_KINDS.has(h.split("/")[0])) return false;
+    setAddress(h);
+    return true;
+  }
   function route() {
-    let [kind, id] = decodeURIComponent(location.hash.replace(/^#/, "")).split("/");
+    let [kind, id] = decodeURIComponent(location.pathname.replace(/^\/+/, "")).split("/");
+    // An owner who is not on the board has only their apartment.
+    if (ownerMode() && kind !== "mine") kind = "mine";
     if (!kind) return;
-    // "#board" was the People tab's address, and old links still use it.
+    // "/board" was the People tab's address, and old links still use it.
     if (kind === "people") kind = "board";
-    // "#mine" is a person's own apartment: the owner's view for a board
+    // "/mine" is a person's own apartment: the owner's view for a board
     // member who has one, and the only page there is for an owner.
     if (kind === "mine") {
       mineTab = MINE_TABS.includes(id) ? id : "upcoming";
@@ -3311,7 +3401,20 @@
     showView(r[0]);
     if (rec) r[2](rec);
   }
-  window.addEventListener("hashchange", () => { if (S.tasks.length || S.members.length) route(); });
+  const loaded = () => !!(S.tasks.length || S.members.length || ownerMode());
+  // Setting a "#" fires popstate before hashchange, so popstate adopts it
+  // first, and hashchange then finds nothing left to do.
+  window.addEventListener("popstate", () => { adoptOldHash(); if (loaded()) route(); });
+  window.addEventListener("hashchange", () => { if (adoptOldHash() && loaded()) route(); });
+  // Links inside the site change the address without reloading the page.
+  document.addEventListener("click", (e) => {
+    const a = e.target.closest("a[data-route]");
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    e.stopPropagation();
+    try { history.pushState(null, "", a.getAttribute("href")); } catch (err) { /* file:// */ }
+    route();
+  }, true);
 
   document.querySelectorAll(".tab").forEach((tab) =>
     tab.addEventListener("click", () => {
@@ -3414,6 +3517,7 @@
   // ------------------------------------------------------------------
   async function start() {
     $("demo-banner").hidden = !demoMode;
+    adoptOldHash();
     const back = stripeReturn();
     try {
       // The billing function says who this is. An owner who is not on the
@@ -3426,7 +3530,7 @@
           document.body.classList.add("owner-mode");
           await hashEmails();
           renderBilling();
-          showView("billing");
+          route();
           await finishReturn(back);
           return;
         }
@@ -3452,7 +3556,7 @@
       await hashEmails();
       renderFilterOptions();
       renderAll();
-      if (ownerMode()) showView("billing"); else route();
+      route();
       await finishReturn(back);
     } catch (e) {
       fail(e);

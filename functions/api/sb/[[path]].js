@@ -24,7 +24,7 @@ import { whoami } from "../../_role.js";
 const ALLOWED = [/^\/rest\/v1\//, /^\/storage\/v1\//, /^\/functions\/v1\/send-reminders$/];
 // The billing function's routes for a signed in person. Its webhook and its
 // hourly run are called by Stripe and the cron, never through here.
-const BILLING = /^\/functions\/v1\/billing\/(me|setup|pay|confirm|autopay|forget|charge|send|preview)$/;
+const BILLING = /^\/functions\/v1\/billing\/(me|setup|pay|confirm|autopay|forget|profile|charge|send|preview)$/;
 const BILLING_TABLE = /^\/rest\/v1\/billing_/;
 const BILLING_RPC = /^\/rest\/v1\/rpc\/billing_/;
 
