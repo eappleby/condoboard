@@ -2914,61 +2914,27 @@
   function openUnitModal(u) {
     $("unit-modal-title").textContent = unitLabel(u);
     $("uf-id").value = u.id;
-    // The people tied to it first. Their names and apartment numbers are
-    // edited on the People tab, which Edit opens.
+    // The people tied to it first. People are added and edited on the
+    // People tab, by Evan's choice, so this only ties them.
     const mine = (m) => (m.billing_unit_id === u.id ? 0 : 1);
     const people = S.members.slice().sort((a, b) => mine(a) - mine(b) || a.name.localeCompare(b.name));
     $("uf-people").innerHTML = people.map((m) => {
       const other = m.billing_unit_id && m.billing_unit_id !== u.id ? unitById(m.billing_unit_id) : null;
-      return '<div class="owner-row"><label class="checkbox-row check-field"><input type="checkbox" value="' + m.id + '"' +
+      return '<label class="checkbox-row check-field"><input type="checkbox" value="' + m.id + '"' +
         (m.billing_unit_id === u.id ? " checked" : "") + "><span>" + esc(m.name) +
-        '<span class="muted">, ' + esc(m.email || "no email") + (other ? ", now " + esc(unitLabel(other)) : "") + "</span></span></label>" +
-        '<button type="button" class="btn" data-edit-person="' + m.id + '">Edit<span class="visually-hidden"> ' + esc(m.name) + "</span></button></div>";
+        '<span class="muted">, ' + esc(m.email || "no email") + (other ? ", now " + esc(unitLabel(other)) : "") + "</span></span></label>";
     }).join("");
-    $("uf-new-name").value = "";
-    $("uf-new-email").value = "";
-    $("uf-new-lives").checked = true;
     $("uf-bank").textContent = u.pm_id
       ? (u.autopay ? "Autopay is on." : "Autopay is off. A bank account is linked.")
       : "No bank account linked.";
     lockForm("unit-form", !isManager());
     openModal("unit-modal");
   }
-  $("uf-people").addEventListener("click", (e) => {
-    const b = e.target.closest("[data-edit-person]");
-    if (!b) return;
-    const m = memberById(b.dataset.editPerson);
-    closeModal("unit-modal");
-    if (m) openMemberModal(m);
-  });
-
   $("unit-form").addEventListener("submit", async (e) => {
     e.preventDefault();
     const u = unitById($("uf-id").value);
     if (!u || !isManager()) return;
-    const newName = $("uf-new-name").value.trim(), newEmail = $("uf-new-email").value.trim();
     try {
-      if (newEmail && !newName) throw invalid("Enter the person's name.", $("uf-new-name"));
-      if (newName && !newEmail) {
-        // Someone with no email is an owner who cannot sign in, such as a co-owner.
-        S.members.push(await getStore().insert("members", { name: newName, apartment: apartment(u.apartment) || null,
-          on_board: false, lives_here: $("uf-new-lives").checked, billing_unit_id: u.id }));
-      }
-      if (newEmail) {
-        // Someone already on the People tab with that email is tied to the
-        // apartment. Otherwise they are added as a resident.
-        const known = S.members.find((m) => emailKey(m) === newEmail.toLowerCase());
-        if (known) {
-          await getStore().update("members", known.id, { billing_unit_id: u.id });
-          known.billing_unit_id = u.id;
-          const box = $("uf-people").querySelector('input[value="' + known.id + '"]');
-          if (box) box.checked = true;
-        } else {
-          S.members.push(await getStore().insert("members", { name: newName, email: newEmail,
-            apartment: apartment(u.apartment) || null, on_board: false, lives_here: $("uf-new-lives").checked, billing_unit_id: u.id }));
-          await hashEmails();
-        }
-      }
       for (const box of $("uf-people").querySelectorAll("input[type=checkbox]")) {
         const m = memberById(box.value);
         const want = box.checked ? u.id : (m.billing_unit_id === u.id ? null : m.billing_unit_id || null);

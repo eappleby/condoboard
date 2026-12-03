@@ -381,12 +381,10 @@ Do this in Stripe's test mode first, then go live.
    everyone but `ADMIN_EMAILS` for the minute between the two.
 3. On the Billing tab, under Settings, choose the responsibility whose
    holder manages billing, and save.
-4. On the Billing tab, under Apartments, open each apartment and tick its
-   owners. Edit beside a person opens them on the People tab, where their
-   name, apartment number and email are kept. For an owner who is not on
-   the People tab yet, enter them under Add a person, and untick Lives in
-   the building for an owner who lives elsewhere. Only owners with an email
-   can sign in.
+4. Add any owner who is not there yet on the People tab, with Add
+   resident or owner. Untick Lives in the building for an owner who lives
+   elsewhere. Then, on the Billing tab under Apartments, open each
+   apartment and tick its owners. Only owners with an email can sign in.
 5. In Cloudflare Access, add those owners' emails to the `372 12th`
    application's policy.
 6. In Stripe, switch to test mode. Under Settings, Payments, Payment

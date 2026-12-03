@@ -214,7 +214,7 @@ member updates it, and the emails and Stripe read it. `syncUnit()` in
 or removed. Keep the two alike. With nobody tied, an apartment keeps what
 it had. `sortedUnits()` lists apartments by number everywhere, with any lacking
 one last. The apartment's dialog therefore has no name or number of its own,
-only its people, with Edit to open one on the People tab. The migration of
+only tick boxes for its people. The migration of
 2026-12-02 made a person of everyone named in an apartment: Ali by his
 existing record, Oscar Bastidas as a resident of 5, and Nancy as a
 non-resident owner with no apartment number yet. `billing_plans` is a repeating charge and
@@ -368,10 +368,9 @@ there. `route()` opens it, and leaves
 it for any other address. Stripe sends people back to `/mine`, and the
 emails to owners link to it, while the emails to the board link to
 `/billing`, through `to` in `noteHtml()`. The apartment's dialog ties
-people to it. Its Add a person fields add a resident, or a non-resident
-owner with Lives in the building unticked, or tie the person who already
-has that email. A person with no email can be added, as a co-owner who
-cannot sign in. Forms are locked with `lockForm()` for anyone but the
+people to it with a tick box per person, and nothing else: Evan removed
+its Add a person fields and Edit buttons on 2026-12-02, since people are
+added and edited on the People tab. Do not bring them back. Forms are locked with `lockForm()` for anyone but the
 holder. `invoiceState()` works out past due from the due date. It is never
 stored. After anything that changes at Stripe, `refreshBilling()` reloads
 the billing tables and `ME`. In demo mode `demoBilling()` stands in for the
