@@ -469,6 +469,15 @@ export function reminderStep(due: string, day: string, remindedOn: string | null
   return step;
 }
 
+/**
+ * A linked bank as people say it, such as "Citibank checking x7890": the
+ * bank's name in title case, the kind of account and the last four digits.
+ */
+export function bankLabel(b: { bank_name?: string | null; account_type?: string | null; last4?: string | null }): string {
+  const name = String(b.bank_name || "").trim().toLowerCase().replace(/\b[a-z]/g, (c) => c.toUpperCase()) || "Bank account";
+  return [name, b.account_type ? String(b.account_type).toLowerCase() : "", b.last4 ? "x" + b.last4 : ""].filter(Boolean).join(" ");
+}
+
 export function unitLabel(u: { name: string; apartment: string | null }): string {
   const apt = String(u.apartment || "").replace(/^\s*apt\.?\s*/i, "").trim();
   return apt ? "Apt " + apt : u.name;
@@ -595,6 +604,8 @@ export type Deps = {
   mail: (m: Message) => Promise<boolean>;
   appUrl?: string | null;
   now?: () => Date;
+  /** True with a test key, so the site links payments to Stripe's test dashboard. */
+  stripeTest?: boolean;
 };
 
 class UserError extends Error {
@@ -686,6 +697,7 @@ export function createBilling(deps: Deps) {
     return {
       role: who.board ? "board" : "owner", manager: who.manager, name: who.name, email: who.email, member_id: who.memberId,
       phone: (self && self.phone) || null,
+      stripe_test: deps.stripeTest !== false,
       enabled: !!s.enabled,
       card: { enabled: !!s.cards_enabled, percent: Number(s.card_percent), fixed_cents: Number(s.card_fixed_cents) },
       unit: unit && {
@@ -750,7 +762,7 @@ export function createBilling(deps: Deps) {
     }
     const detail = pm && pm.us_bank_account ? pm : await stripe("GET", "payment_methods/" + pmId);
     const b = detail.us_bank_account || {};
-    const label = [b.bank_name || "Bank account", b.last4 ? "ending " + b.last4 : ""].filter(Boolean).join(" ");
+    const label = bankLabel(b);
     const old = unit.pm_id;
     await db.update("billing_units",
       { pm_id: pmId, pm_label: label, pm_mandate: mandate, autopay: autopay || unit.autopay }, { eq: { id: unit.id } });
@@ -1036,9 +1048,15 @@ export function createBilling(deps: Deps) {
     const unit = await unitById(inv.unit_id);
     const people = unit ? await peopleOf(unit.id) : [];
     if (!unit || !people.length) throw new UserError("Nobody with an email is tied to that apartment.");
-    const sent = await send(people.map((p) => invoiceEmail(inv, unit, p, site)));
-    if (sent) await db.update("billing_invoices", { emailed_at: clock().toISOString() }, { eq: { id: inv.id } });
-    return { sent, to: people.map((p) => p.email) };
+    // Past its due date the owners get the reminder, not the invoice again.
+    const day = today();
+    const late = inv.status === "open" && inv.due_date < day;
+    const sent = await send(people.map((p) => late ? pastDueEmail(inv, unit, p, day, site) : invoiceEmail(inv, unit, p, site)));
+    if (sent) {
+      await db.update("billing_invoices", late ? { reminded_on: day, emailed_at: inv.emailed_at || clock().toISOString() }
+        : { emailed_at: clock().toISOString() }, { eq: { id: inv.id } });
+    }
+    return { sent, to: people.map((p) => p.email), reminder: late };
   }
 
   /** The invoice email, from a real open invoice when there is one, otherwise a sample. */
@@ -1362,6 +1380,7 @@ if (import.meta.main) {
       return resp.ok;
     },
     appUrl: Deno.env.get("APP_URL") ?? null,
+    stripeTest: !String(Deno.env.get("STRIPE_SECRET_KEY") ?? "").startsWith("sk_live_"),
   }, {
     webhookSecret: Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "",
     // This function is deployed without the gateway's JWT check, because

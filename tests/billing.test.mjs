@@ -66,6 +66,21 @@ test("upcoming charges skip what is invoiced and carry the increase", () => {
   assert.equal(B.upcomingCharges([{ ...plans[0], ends_on: "2027-01-31" }], amounts, [], "u1", "2026-12-02").length, 1);
 });
 
+test("a bank reads as its name, kind and last four", () => {
+  assert.equal(B.bankLabel({ bank_name: "CITIBANK NA", account_type: "checking", last4: "7890" }), "Citibank Na checking x7890");
+  assert.equal(B.bankLabel({ bank_name: "STRIPE TEST BANK", account_type: "savings", last4: "6789" }), "Stripe Test Bank savings x6789");
+  assert.equal(B.bankLabel({}), "Bank account");
+});
+
+test("emailing a past due invoice sends the reminder and records it", async () => {
+  const w = world(ny("2027-01-25", 10));
+  addInvoice(w, "i9", "u3", 49195);
+  const r = await w.b.sendInvoice({ manager: true }, { invoice: "i9" });
+  assert.equal(r.reminder, true);
+  assert.match(w.mail.sent.at(-1).subject, /past due|Past due|late/i);
+  assert.equal(w.tables.billing_invoices.find((i) => i.id === "i9").reminded_on, "2027-01-25");
+});
+
 test("form fields and queries", () => {
   assert.deepEqual(B.form({ a: 1, b: { c: ["x", "y"], d: { e: "f g" } }, n: null }),
     ["a=1", "b%5Bc%5D%5B0%5D=x", "b%5Bc%5D%5B1%5D=y", "b%5Bd%5D%5Be%5D=f%20g"]);
@@ -417,9 +432,9 @@ test("linking a bank turns autopay on, a mandate ending turns it off", async () 
   session.setup_intent = "seti_1";
   assert.deepEqual(await w.b.confirm(ali, { session: session.id }), { linked: true });
   const u = w.tables.billing_units[2];
-  assert.deepEqual([u.pm_id, u.pm_label, u.pm_mandate, u.autopay], ["pm_new", "CHASE ending 4242", "mandate_1", true]);
+  assert.deepEqual([u.pm_id, u.pm_label, u.pm_mandate, u.autopay], ["pm_new", "Chase x4242", "mandate_1", true]);
   const mine = await w.b.me(ali);
-  assert.deepEqual(mine.unit, { id: "u3", name: "Ali Bahrampour", apartment: null, autopay: true, bank: "CHASE ending 4242",
+  assert.deepEqual(mine.unit, { id: "u3", name: "Ali Bahrampour", apartment: null, autopay: true, bank: "Chase x4242",
     owners: [{ id: "m4", name: "Ali Bahrampour", email: "ali@example.com", phone: null }] });
   assert.equal(mine.role, "owner");
 

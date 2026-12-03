@@ -646,7 +646,46 @@ body:not(.is-manager) .manager-only { display: none !important; }
 .bill-line { margin: 0; font-size: 17px; font-weight: 600; }
 .bill-line .muted { font-weight: 400; font-size: 15px; }
 
-/* An apartment's page on the board's Billing tab. */
+/* The board's Billing tab: the list, an apartment's page and an invoice's
+   page, each with room between its parts. */
+#billing-main > * + *, #billing-invoice > * + * { margin-top: 22px; }
+.inv-record { margin-top: 16px; align-items: flex-end; }
+.hist-date { display: inline-block; min-width: 110px; color: var(--text-soft); }
+/* An invoice laid out like a printed one. */
+.invoice-doc {
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow);
+  padding: 28px 32px; max-width: 860px;
+}
+.doc-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; padding-bottom: 18px; border-bottom: 2px solid var(--border); }
+.doc-from { display: flex; align-items: center; gap: 12px; }
+.doc-org { font-size: 20px; font-weight: 800; }
+.doc-title { text-align: right; }
+.doc-word { font-size: 26px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase; color: var(--primary-dark); }
+.doc-meta { display: flex; justify-content: space-between; gap: 24px; flex-wrap: wrap; padding: 18px 0; }
+.doc-label { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .06em; color: var(--text-soft); margin-bottom: 4px; }
+.doc-dates, .doc-totals { margin: 0; display: grid; gap: 6px; }
+.doc-dates > div, .doc-totals > div { display: flex; justify-content: space-between; gap: 24px; }
+.doc-dates dt, .doc-totals dt { color: var(--text-soft); }
+.doc-dates dd, .doc-totals dd { margin: 0; text-align: right; }
+.doc-lines { width: 100%; border-collapse: collapse; }
+.doc-lines th { text-align: left; font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--text-soft); padding: 10px 0; border-bottom: 1px solid var(--border); }
+.doc-lines td { padding: 14px 0; border-bottom: 1px solid var(--border); }
+.doc-lines .t-num { text-align: right; font-variant-numeric: tabular-nums; }
+.doc-totals { margin: 16px 0 0 auto; max-width: 320px; font-variant-numeric: tabular-nums; }
+.doc-due { padding-top: 8px; border-top: 2px solid var(--border); font-weight: 800; font-size: 18px; }
+.doc-due dt { color: var(--text); }
+.acct-balance { margin: 0; }
+.page-title { margin: 0; font-size: 24px; }
+.charge-form { display: flex; flex-direction: column; gap: 22px; }
+#billing-charge > * + *, #billing-charge-edit > * + * { margin-top: 22px; }
+.amount-table { min-width: 0; }
+.amount-table th { background: none; }
+.amount-input { width: 140px; text-align: right; }
+.amount-table td { vertical-align: middle; }
+.charge-form .bill-sub { margin-bottom: 12px; }
+.charge-form .field-row + .field-row { margin-top: 16px; }
+#billing-board a { color: var(--primary-dark); }
+@media (max-width: 560px) { .invoice-doc { padding: 20px 18px; } .doc-title { text-align: left; } .doc-head { flex-direction: column; } }
 #billing-unit > * + * { margin-top: 22px; }
 #billing-unit .subtabs { margin-top: 26px; }
 .btn-back { gap: 6px; }
@@ -715,7 +754,7 @@ body:not(.is-manager) .manager-only { display: none !important; }
 .pay-line { padding: 12px 0; border-bottom: 1px solid var(--border); }
 .pay-line.is-late { color: var(--red); font-weight: 700; }
 .receipt > div { display: flex; gap: 16px; }
-.receipt dt { flex: 0 0 110px; color: var(--text-soft); }
+.receipt dt { flex: 0 0 150px; color: var(--text-soft); }
 .receipt dd { margin: 0; }
 .receipt-brand { font-size: 22px; font-weight: 800; }
 .receipt-brand img { vertical-align: middle; margin-right: 8px; }

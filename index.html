@@ -178,6 +178,84 @@
       <div id="billing-mine" hidden></div>
       <div id="billing-board" hidden>
         <div id="billing-unit" hidden></div>
+        <div id="billing-invoice" hidden></div>
+        <div id="billing-charge" hidden></div>
+        <div id="billing-charge-edit" hidden>
+          <button type="button" class="btn btn-back" id="pf-back"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Back</button>
+          <h2 class="page-title" id="plan-page-title">Add recurring charge</h2>
+          <form id="plan-form" class="charge-form">
+            <input type="hidden" id="pf-id">
+            <section class="bill-panel tone-blue">
+              <h3 class="bill-sub bill-sub-first">Charge</h3>
+              <div class="field-row">
+                <label class="field">
+                  <span>Name <span class="req">(required)</span></span>
+                  <input class="input" id="pf-name" required placeholder="Common charges">
+                </label>
+                <label class="field field-narrow" id="pf-status-field">
+                  <span>Status</span>
+                  <select class="input" id="pf-status">
+                    <option value="active">Active</option>
+                    <option value="paused">Paused</option>
+                  </select>
+                </label>
+              </div>
+            </section>
+            <section class="bill-panel tone-blue">
+              <h3 class="bill-sub bill-sub-first">Schedule</h3>
+              <div class="field-row">
+                <label class="field">
+                  <span>Repeats</span>
+                  <select class="input" id="pf-frequency">
+                    <option value="monthly">Monthly</option>
+                    <option value="quarterly">Quarterly</option>
+                    <option value="annual">Yearly</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Next due date <span class="req">(required)</span></span>
+                  <input class="input" id="pf-first" type="date" required>
+                </label>
+                <label class="field">
+                  <span>Payment terms</span>
+                  <select class="input" id="pf-terms">
+                    <option value="0">On the due date</option>
+                    <option value="5">Net 5</option>
+                    <option value="10">Net 10</option>
+                    <option value="15">Net 15</option>
+                    <option value="30">Net 30</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>Ends after</span>
+                  <input class="input" id="pf-ends" type="date">
+                </label>
+              </div>
+              <div class="field-row">
+                <label class="field">
+                  <span>Yearly increase, percent</span>
+                  <input class="input" id="pf-percent" inputmode="decimal" placeholder="None">
+                </label>
+                <label class="field">
+                  <span>Next increase on</span>
+                  <input class="input" id="pf-increase" type="date">
+                </label>
+              </div>
+            </section>
+            <section class="bill-panel tone-blue">
+              <h3 class="bill-sub bill-sub-first">Amounts</h3>
+              <table class="table table-plain amount-table">
+                <thead><tr><th scope="col">Apartment</th><th scope="col">Customer</th><th scope="col" class="t-num">Amount</th></tr></thead>
+                <tbody id="pf-units"></tbody>
+                <tfoot><tr><th scope="row" colspan="2">Total</th><td class="t-num" id="pf-total"></td></tr></tfoot>
+              </table>
+            </section>
+            <div class="modal-actions">
+              <span class="spacer"></span>
+              <button type="submit" class="btn btn-primary manager-only">Save</button>
+            </div>
+          </form>
+        </div>
         <div id="billing-main">
         <div class="stats stats-4" id="billing-stats"></div>
 
@@ -236,9 +314,12 @@
               <tr>
                 <th scope="col" data-sort="number" aria-sort="none"><button type="button">Invoice</button></th>
                 <th scope="col" data-sort="apt" aria-sort="none"><button type="button">Apartment</button></th>
-                <th scope="col" data-sort="due" aria-sort="none"><button type="button">Due</button></th>
-                <th scope="col" class="t-num" data-sort="amount" aria-sort="none"><button type="button">Amount</button></th>
+                <th scope="col" data-sort="customer" aria-sort="none"><button type="button">Customer</button></th>
+                <th scope="col" data-sort="type" aria-sort="none"><button type="button">Type</button></th>
+                <th scope="col" data-sort="issued" aria-sort="none"><button type="button">Invoice date</button></th>
+                <th scope="col" data-sort="due" aria-sort="none"><button type="button">Due date</button></th>
                 <th scope="col" data-sort="status" aria-sort="none"><button type="button">Status</button></th>
+                <th scope="col" class="t-num" data-sort="amount" aria-sort="none"><button type="button">Amount due</button></th>
               </tr>
             </thead>
             <tbody id="invoice-tbody"></tbody>
@@ -289,8 +370,7 @@
                 <th scope="col" data-sort="frequency" aria-sort="none"><button type="button">Repeats</button></th>
                 <th scope="col" data-sort="terms" aria-sort="none"><button type="button">Terms</button></th>
                 <th scope="col" data-sort="next" aria-sort="none"><button type="button">Next due</button></th>
-                <th scope="col" class="t-num" data-sort="total" aria-sort="none"><button type="button">Each time</button></th>
-                <th scope="col" data-sort="increase" aria-sort="none"><button type="button">Yearly increase</button></th>
+                <th scope="col" class="t-num" data-sort="total" aria-sort="none"><button type="button">Total</button></th>
                 <th scope="col" data-sort="status" aria-sort="none"><button type="button">Status</button></th>
               </tr>
             </thead>
@@ -901,7 +981,6 @@
       </div>
       <form id="invoice-form" class="modal-body">
         <input type="hidden" id="if-id">
-        <dl class="receipt" id="if-view" hidden></dl>
         <div id="if-fields">
         <div class="field-row">
           <label class="field">
@@ -922,95 +1001,9 @@
           <div id="if-units" class="amount-list"></div>
         </fieldset>
         </div>
-        <div id="if-payments"></div>
-        <div class="field-row manager-only" id="if-record" hidden>
-          <label class="field">
-            <span>Paid outside the site, by</span>
-            <input class="input" id="if-note" placeholder="Check 1042">
-          </label>
-          <button type="button" class="btn field-btn" id="if-mark-paid">Record payment</button>
-        </div>
         <div class="modal-actions">
-          <button type="button" class="btn btn-danger manager-only" id="if-void" hidden>Void</button>
-          <button type="button" class="btn manager-only" id="if-send" hidden>Email it</button>
-          <button type="button" class="btn manager-only" id="if-charge" hidden>Debit the bank now</button>
           <span class="spacer"></span>
-          <button type="button" class="btn manager-only" id="if-edit" hidden>Edit</button>
           <button type="submit" class="btn btn-primary manager-only" id="if-save">Save</button>
-        </div>
-      </form>
-    </div>
-  </div>
-
-  <!-- ============ RECURRING CHARGE MODAL ============ -->
-  <div class="modal-backdrop" id="plan-modal" role="dialog" aria-modal="true" aria-labelledby="plan-modal-title" hidden>
-    <div class="modal">
-      <div class="modal-head">
-        <h2 id="plan-modal-title">Add recurring charge</h2>
-        <button class="btn-close" data-close="plan-modal" aria-label="Close">Close</button>
-      </div>
-      <form id="plan-form" class="modal-body">
-        <input type="hidden" id="pf-id">
-        <div class="field-row">
-          <label class="field">
-            <span>Name <span class="req">(required)</span></span>
-            <input class="input" id="pf-name" required placeholder="Common charges">
-          </label>
-          <label class="field field-narrow">
-            <span>Repeats</span>
-            <select class="input" id="pf-frequency">
-              <option value="monthly">Monthly</option>
-              <option value="quarterly">Quarterly</option>
-              <option value="annual">Yearly</option>
-            </select>
-          </label>
-        </div>
-        <div class="field-row">
-          <label class="field">
-            <span>Next due date <span class="req">(required)</span></span>
-            <input class="input" id="pf-first" type="date" required>
-          </label>
-          <label class="field">
-            <span>Payment terms</span>
-            <select class="input" id="pf-terms">
-              <option value="0">On the due date</option>
-              <option value="5">Net 5</option>
-              <option value="10">Net 10</option>
-              <option value="15">Net 15</option>
-              <option value="30">Net 30</option>
-            </select>
-          </label>
-          <label class="field">
-            <span>Ends after</span>
-            <input class="input" id="pf-ends" type="date">
-          </label>
-        </div>
-        <div class="field-row">
-          <label class="field">
-            <span>Yearly increase, percent</span>
-            <input class="input" id="pf-percent" inputmode="decimal" placeholder="None">
-          </label>
-          <label class="field">
-            <span>Next increase on</span>
-            <input class="input" id="pf-increase" type="date">
-          </label>
-        </div>
-        <fieldset class="links-fieldset">
-          <legend>Amount for each apartment</legend>
-          <div id="pf-units" class="amount-list"></div>
-        </fieldset>
-        <label class="field field-narrow" id="pf-status-field">
-          <span>Status</span>
-          <select class="input" id="pf-status">
-            <option value="active">Active</option>
-            <option value="paused">Paused</option>
-          </select>
-        </label>
-        <div class="modal-actions">
-          <button type="button" class="btn btn-danger manager-only" id="pf-delete" hidden>Delete</button>
-          <button type="button" class="btn manager-only" id="pf-pause" hidden>Pause</button>
-          <span class="spacer"></span>
-          <button type="submit" class="btn btn-primary manager-only">Save</button>
         </div>
       </form>
     </div>

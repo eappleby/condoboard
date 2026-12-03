@@ -77,9 +77,14 @@ sample data and nothing is saved.
   the rest on its own tabs: Apartments, Invoices, Payments, Recurring
   charges and Settings. Apartments list by number, and each opens its own
   page with its members, bank account, invoices and totals. Invoices
-  filter by status, apartment and year, with a search, and each opens as
-  text with Edit while it is open. Payments lists every payment, filtered
-  by apartment and year and downloadable as a CSV file. Every table on
+  filter by status, apartment and year, with a search, and each opens its
+  own page, with the invoice laid out in full, the account
+  balance, its payments with a link to each in Stripe, its history, and
+  Edit, Email invoice or Send reminder, Debit the bank now, Record payment
+  and Void. Payments lists every payment, filtered by apartment and year
+  and downloadable as a CSV file. Each recurring charge opens a read only
+  page with its schedule, amounts, next cycles and invoices, and Edit
+  recurring opens its form as a page. Every table on
   the site sorts by clicking a column heading. Recurring charges, such as the
   monthly common charges, become invoices on their own. Each has an amount
   per apartment, a next due date, payment terms (on the due date, or Net

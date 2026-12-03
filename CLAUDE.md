@@ -204,8 +204,10 @@ reinterpretation:
 
 **Tables.** `billing_units` is one row per apartment, with Stripe's
 customer id and the linked bank as `pm_id`, `pm_label` and `pm_mandate`.
-Only the owner sees the bank's name. The board's Apartments table and the
-apartment's page say only whether autopay is on, through
+`bankLabel()` in the billing function writes `pm_label` as the bank's name
+in title case, the kind of account and the last four, such as "Citibank
+checking x7890". The apartment's Bank account tab shows it, as Evan asked.
+The board's Apartments table says only whether autopay is on, through
 `autopayLabel()`, by Evan's choice on 2026-12-02, as a green On or grey
 Off pill so it stands out.
 People are tied to an apartment by `board_members.billing_unit_id`, set on
@@ -325,15 +327,44 @@ of totals: each apartment's totals are on its own page. `fillBillFilters()`
 rebuilds the apartment and year selects from the data, keeping what was
 chosen. They name apartments by number only, never by owner, so the list
 holds when owners change. Recurring charges, which Evan renamed from
-Repeating charges, is a sortable table, `renderPlans()`. A charge's dialog
-has no Active box: a new charge picks Active or Paused in its Status
-select, and an existing one has Pause or Resume, which saves at once.
-An invoice's dialog opens as text, For, Apartment, Issued, Due, Amount and
-Status, with no boxes and no Cancel button, since Close is there. Edit,
-for the banking holder while the invoice is open, turns it into the form.
-A new invoice opens as the form. Each payment in an invoice's dialog, the
-board's or an owner's, is one line from `paymentLine()`, such as
-"Paid 12/02/2026 (Fee: $0.34)".
+Repeating charges, is a sortable table, `renderPlans()`: Charge, Repeats,
+Terms, Next due, Total and Status. The invoice list follows Bill.com's, by
+Evan's choice: Invoice, Apartment, Customer, Type, Invoice date, Due date,
+Status and Amount due. `payStatus()` gives Unpaid, Past due, Partly paid,
+Processing, Paid or Void, and `paidOf()` and `dueOf()` work out what has
+reached the building and what is left from the payments. The invoice
+dialog is only the form, for a new invoice or Edit, with no Cancel button
+since Close is there. An owner's invoice dialog shows each payment as one
+line from `paymentLine()`, such as "Paid 12/02/2026 (Fee: $0.34)".
+
+**An invoice's page.** Opening an invoice on the board's side shows its
+page from `renderInvoicePage()`, at `/invoice/<id>`, modelled on Bill.com's
+invoice page: the invoice number and type, apartment, customer and amount
+due on top, with Edit, Email invoice or Send reminder, Debit the bank now,
+Void and Record payment for the banking holder while it is open. Then the
+invoice laid out like a printed one, the apartment's account balance, the
+payments as a table with a View in Stripe link for each Stripe payment,
+and a history built from the invoice's dates and its payments, failures
+included. `stripeLink()` uses the test dashboard unless `/me` says
+`stripe_test` is false, which the billing function sets from the key.
+Send reminder, offered once the due date has passed, makes `/send` send
+the past due email instead of the invoice and record `reminded_on`. Back
+returns to the list, the apartment or the charge it was opened from.
+
+**A recurring charge's pages.** Opening a charge shows a read only page,
+`renderChargePage()`, at `/charge/<id>`, like Bill.com's recurring
+invoice: the charge, status, next due with the day its invoice goes out,
+and total, with Edit recurring, Pause or Resume, and Delete for the
+banking holder. Then the schedule, the amounts by apartment with a total,
+the next three cycles from `planCycles()`, and the invoices made from it.
+Edit recurring and Add recurring charge open the form as a page,
+`#billing-charge-edit`, at `/charge/<id>/edit` and `/charge/new`, in
+sections Charge, Schedule and Amounts, the amounts a table of apartment,
+customer and amount whose total follows the typing. A new charge picks
+Active or Paused in its Status select. There is no Active box and no
+dialog any more. `chargePage` and `chargeEdit` hold the place. In
+`renderBilling()` an invoice's page wins, then a charge's, then an
+apartment's, then the list.
 
 **An apartment's page.** Clicking an apartment opens its page in place of
 the list, from `renderUnitPage()`, at `/apartment/<id>` or

@@ -2743,6 +2743,8 @@
   let billTab = "units";
   function setBillTab(name, focus) {
     billTab = BILL_TABS.includes(name) ? name : "units";
+    if (invoicePage) closeInvoicePage();
+    if (chargePage) closeChargePage();
     if (unitPage) closeUnitPage();
     BILL_TABS.forEach((t) => {
       const on = t === billTab;
@@ -2835,20 +2837,24 @@
     sortRows(rows, invoiceSort, {
       number: (i) => Number(i.number),
       apt: (i) => { const u = unitById(i.unit_id); return u ? apartment(u.apartment) || u.name : null; },
-      due: (i) => i.due_date || null,
-      amount: (i) => i.amount_cents,
-      status: (i) => INVOICE_RANK[invoiceState(i)],
+      customer: (i) => { const u = unitById(i.unit_id); return u ? u.name : null; },
+      type: (i) => invoiceType(i), issued: (i) => i.issued_on || null, due: (i) => i.due_date || null,
+      status: (i) => payStatus(i).rank, amount: (i) => dueOf(i),
     });
     markSort($("invoice-table"), invoiceSort);
+    // Like Bill.com's list: one row per invoice, with what is still due.
     $("invoice-tbody").innerHTML = rows.map((i) => {
       const u = unitById(i.unit_id);
-      const st = invoiceState(i);
-      return '<tr class="' + (st === "pastdue" ? "row-overdue" : "row-plain") + '" data-invoice="' + i.id + '">' +
-        '<td><div class="t-title">' + esc(i.description) + '</div><div class="t-desc">Invoice ' + esc(i.number) + "</div></td>" +
+      const late = payStatus(i).badge === "high";
+      return '<tr class="' + (late ? "row-overdue" : "row-plain") + '" data-invoice="' + i.id + '">' +
+        '<td><button type="button" class="row-open" data-invoice="' + i.id + '">' + esc(i.number) + "</button></td>" +
         "<td>" + esc(u ? unitLabel(u) : "") + "</td>" +
-        '<td class="t-date' + (st === "pastdue" ? " due-overdue" : "") + '" title="' + esc(fmtDate(i.due_date)) + '">' + esc(shortDate(i.due_date)) + "</td>" +
-        '<td class="t-num">' + esc(fmtCents(i.amount_cents)) + "</td>" +
-        "<td>" + invoiceBadge(i) + (i.status === "open" && !i.emailed_at ? '<div class="t-desc">Not emailed</div>' : "") + "</td></tr>";
+        "<td>" + esc(u ? u.name : "") + "</td>" +
+        "<td>" + esc(i.plan_id ? "Recurring" : "One time") + '<div class="t-desc">' + esc(i.description) + "</div></td>" +
+        '<td class="t-date">' + esc(fmtDate(i.issued_on)) + "</td>" +
+        '<td class="t-date' + (late ? " due-overdue" : "") + '">' + (late ? '<span class="visually-hidden">Past due </span>' : "") + esc(fmtDate(i.due_date)) + "</td>" +
+        "<td>" + payBadge(i) + (i.status === "open" && !i.emailed_at ? '<div class="t-desc">Not emailed</div>' : "") + "</td>" +
+        '<td class="t-num">' + esc(fmtCents(dueOf(i))) + "</td></tr>";
     }).join("");
     $("invoice-empty").hidden = rows.length > 0;
   }
@@ -2930,8 +2936,7 @@
     rows.sort((a, b) => a.p.name.localeCompare(b.p.name));
     sortRows(rows, planSort, {
       name: (r) => r.p.name, frequency: (r) => PLAN_LABEL[r.p.frequency], terms: (r) => Number(r.p.issue_days_before) || 0,
-      next: (r) => r.next, total: (r) => r.total, increase: (r) => (r.p.increase_percent == null ? null : Number(r.p.increase_percent)),
-      status: (r) => planStatus(r.p),
+      next: (r) => r.next, total: (r) => r.total, status: (r) => planStatus(r.p),
     });
     markSort($("plan-table"), planSort);
     $("plan-tbody").innerHTML = rows.map(({ p, next, total }) => {
@@ -2942,8 +2947,6 @@
         "<td>" + esc(termsLabel(p.issue_days_before)) + "</td>" +
         '<td class="t-date">' + (next ? esc(fmtDate(next)) : "") + "</td>" +
         '<td class="t-num">' + esc(fmtCents(total)) + "</td>" +
-        "<td>" + (p.increase_percent != null && p.next_increase_on
-          ? esc(Number(p.increase_percent) + "% on " + fmtDate(p.next_increase_on)) : "") + "</td>" +
         '<td><span class="badge ' + (st === "Active" ? "badge-done" : "badge-canceled") + '">' + st + "</span></td></tr>";
     }).join("");
     $("plan-empty").hidden = rows.length > 0;
@@ -2994,9 +2997,18 @@
     if (mine) renderMine();
     $("billing-board").hidden = mine || !S.billing;
     if (mine || !S.billing) return;
-    $("billing-unit").hidden = !unitPage;
-    $("billing-main").hidden = !!unitPage;
-    if (unitPage) renderUnitPage();
+    // An invoice's page, then an apartment's page, then the list.
+    const charge = !invoicePage && chargePage;
+    $("billing-invoice").hidden = !invoicePage;
+    $("billing-charge").hidden = !charge || chargeEdit;
+    $("billing-charge-edit").hidden = !charge || !chargeEdit;
+    $("billing-unit").hidden = !unitPage || !!invoicePage || !!charge;
+    $("billing-main").hidden = !!(unitPage || invoicePage || charge);
+    if (invoicePage) renderInvoicePage();
+    else if (charge && chargeEdit) { if (!$("billing-charge-edit").dataset.for || $("billing-charge-edit").dataset.for !== chargePage) fillChargeForm(S.plans.find((x) => x.id === chargePage)); $("billing-charge-edit").dataset.for = chargePage; }
+    else if (charge) renderChargePage();
+    else if (unitPage) renderUnitPage();
+    if (!charge || !chargeEdit) delete $("billing-charge-edit").dataset.for;
     renderBillingStats();
     renderUnits();
     fillBillFilters();
@@ -3051,6 +3063,9 @@
     '<path d="M10 3L5 8l5 5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   function openUnitPage(u, tab) {
     unitPage = u.id;
+    invoicePage = null;
+    chargePage = null;
+    chargeEdit = false;
     unitTab = UNIT_TABS.includes(tab) ? tab : "members";
     renderBilling();
     showView("billing");
@@ -3094,13 +3109,13 @@
       '<p class="hint">Each person also has to be on the Cloudflare Access policy before they can sign in.</p>' +
       '<div><button type="submit" class="btn btn-primary" id="unit-members-save">Save</button></div></form>';
   }
-  // The board sees whether autopay is on and whether a bank is linked,
-  // never which bank.
+  // The apartment's page names the bank, such as "Citibank checking x7890",
+  // which Evan asked for. The Apartments table still says only On or Off.
   function unitBank(u) {
     const on = !!(u.pm_id && u.autopay);
     return '<dl class="unit-facts">' +
       '<div><dt>Autopay</dt><dd><span class="badge ' + (on ? "badge-done" : "badge-canceled") + '">' + (on ? "On" : "Off") + "</span></dd></div>" +
-      "<div><dt>Bank account</dt><dd>" + (u.pm_id ? "Linked" : "Not linked") + "</dd></div></dl>";
+      "<div><dt>Bank account</dt><dd>" + (u.pm_id ? esc(u.pm_label || "Linked") : "Not linked") + "</dd></div></dl>";
   }
   function unitInvoices(u) {
     const rows = S.invoices.filter((i) => i.unit_id === u.id)
@@ -3225,49 +3240,21 @@
     return S.payments.filter((p) => p.invoice_id === invoiceId)
       .sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
   }
-  // An existing invoice opens as text, with Edit for the banking holder
-  // while it is open. A new one opens as the form.
-  function openInvoiceModal(inv, editing) {
-    const open = !!inv && inv.status === "open";
-    const view = !!inv && !editing;
-    const u = inv && unitById(inv.unit_id);
-    $("invoice-modal-title").textContent = inv ? "Invoice " + inv.number : "Add invoice";
+  // The form for a new invoice, or for editing one from its page. Viewing
+  // an invoice is its page, not this dialog.
+  function openInvoiceModal(inv) {
+    $("invoice-modal-title").textContent = inv ? "Edit invoice " + inv.number : "Add invoice";
     $("if-id").value = inv ? inv.id : "";
-    const row = (k, v) => "<div><dt>" + k + "</dt><dd>" + v + "</dd></div>";
-    $("if-view").hidden = !view;
-    $("if-view").innerHTML = view ? row("For", esc(inv.description)) + row("Apartment", esc(u ? unitLabel(u) : "")) +
-      (inv.issued_on ? row("Issued", esc(fmtDate(inv.issued_on))) : "") + row("Due", esc(fmtDate(inv.due_date))) +
-      row("Amount", "<b>" + esc(fmtCents(inv.amount_cents)) + "</b>") +
-      row("Status", invoiceBadge(inv) + (open && !inv.emailed_at ? ' <span class="muted">Not emailed</span>' : "")) : "";
-    $("if-fields").hidden = view;
     $("if-description").value = inv ? inv.description : "";
     $("if-due").value = inv ? inv.due_date : firstOfNextMonth();
     $("if-amount").value = inv ? centsInput(inv.amount_cents) : "";
     $("if-amount-field").hidden = !inv;
-    $("if-amount").required = !!inv && !view;
-    $("if-description").required = !view;
-    $("if-due").required = !view;
+    $("if-amount").required = !!inv;
     $("if-units-field").hidden = !!inv;
     if (!inv) amountRows("if-units", () => null);
-    const pays = inv ? paymentsOf(inv.id) : [];
-    $("if-payments").innerHTML = pays.length ? '<h3 class="bill-sub">Payments</h3><ul class="pay-list">' + pays.map(paymentLine).join("") + "</ul>" : "";
-    $("if-record").hidden = !open || !view;
-    $("if-note").value = "";
-    $("if-void").hidden = !open || !view;
-    $("if-send").hidden = !open || !view;
-    $("if-charge").hidden = !(open && view && u && u.pm_id);
-    $("if-edit").hidden = !(view && open && isManager());
-    $("if-save").hidden = view || !isManager();
-    lockForm("invoice-form", !isManager());
-    $("if-note").disabled = !isManager();
-    if (!$("invoice-modal").hidden) { if (!view) $("if-description").focus(); return; }
     openModal("invoice-modal");
-    if (!view && isManager()) $("if-description").focus();
+    $("if-description").focus();
   }
-  $("if-edit").addEventListener("click", () => {
-    const inv = S.invoices.find((i) => i.id === $("if-id").value);
-    if (inv) openInvoiceModal(inv, true);
-  });
   $("btn-new-invoice").addEventListener("click", () => openInvoiceModal(null));
 
   $("invoice-form").addEventListener("submit", async (e) => {
@@ -3299,45 +3286,295 @@
   // Only demo mode needs this. The database numbers real invoices.
   function nextInvoiceNumber() { return S.invoices.reduce((n, i) => Math.max(n, Number(i.number) || 0), 1000) + 1; }
 
-  async function invoiceAction(fn, done) {
-    const inv = S.invoices.find((i) => i.id === $("if-id").value);
+  // ---------------- an invoice's page ----------------
+  // Opening an invoice on the board's side shows its page in place of the
+  // list, at "/invoice/<id>", modelled on Bill.com's invoice page as Evan
+  // asked on 2026-12-02: the amount due and status on top with the actions,
+  // then the details, the apartment's balance, the payments with a link to
+  // each in Stripe, and the history. Back returns to where it was opened.
+  let invoicePage = null;
+  // What has reached the building against an invoice, and what is left.
+  function paidOf(inv) {
+    return S.payments.filter((p) => p.invoice_id === inv.id && p.status === "succeeded").reduce((n, p) => n + p.amount_cents, 0);
+  }
+  function dueOf(inv) {
+    return inv.status === "void" || inv.status === "paid" ? 0 : Math.max(0, inv.amount_cents - paidOf(inv));
+  }
+  // The status a person reads, which also covers a payment that left part
+  // of an invoice owed.
+  function payStatus(inv) {
+    if (inv.status === "void") return { label: "Void", badge: "canceled", rank: 6 };
+    if (inv.status === "paid") return { label: "Paid", badge: "done", rank: 5 };
+    if (inv.status === "processing") return { label: "Processing", badge: "cat", rank: 4 };
+    const late = inv.due_date < todayStr();
+    if (paidOf(inv) > 0) return { label: late ? "Partly paid, past due" : "Partly paid", badge: late ? "high" : "open", rank: late ? 0 : 2 };
+    return late ? { label: "Past due", badge: "high", rank: 1 } : { label: "Unpaid", badge: "open", rank: 3 };
+  }
+  function payBadge(inv) { const s = payStatus(inv); return '<span class="badge badge-' + s.badge + '">' + s.label + "</span>"; }
+  function invoiceType(inv) {
+    const plan = inv.plan_id && S.plans.find((p) => p.id === inv.plan_id);
+    return inv.plan_id ? "Recurring" + (plan ? ", " + plan.name : "") : "One time";
+  }
+  function stripeLink(p) {
+    if (!p.stripe_pi) return "";
+    const test = !ME || ME.stripe_test !== false;
+    return "https://dashboard.stripe.com/" + (test ? "test/" : "") + "payments/" + encodeURIComponent(p.stripe_pi);
+  }
+  function openInvoicePage(inv) {
+    invoicePage = inv.id;
+    if (chargeEdit) { chargePage = null; chargeEdit = false; }
+    renderBilling();
+    showView("billing");
+    window.scrollTo(0, 0);
+  }
+  function closeInvoicePage() {
+    if (!invoicePage) return;
+    invoicePage = null;
+    renderBilling();
+  }
+  function renderInvoicePage() {
+    const el = $("billing-invoice");
+    const inv = S.invoices.find((i) => i.id === invoicePage);
+    if (!inv) { invoicePage = null; el.innerHTML = ""; return; }
+    const u = unitById(inv.unit_id);
+    const st = payStatus(inv);
+    const due = dueOf(inv), paid = paidOf(inv);
+    const open = inv.status === "open";
+    const late = open && inv.due_date < todayStr();
+    const balance = S.invoices.filter((i) => i.unit_id === inv.unit_id).reduce((n, i) => n + dueOf(i), 0);
+    const pays = paymentsOf(inv.id);
+    const fact = (label, value, note, cls) => '<div class="sum-item' + (cls ? " " + cls : "") + '"><dt>' + label + "</dt><dd>" +
+      '<span class="sum-value">' + value + "</span>" + (note ? '<span class="sum-note">' + note + "</span>" : "") + "</dd></div>";
+    const row = (k, v) => "<div><dt>" + k + "</dt><dd>" + v + "</dd></div>";
+    const mgr = isManager();
+    // The actions, for the banking holder only, while there is something to do.
+    const actions = mgr && open ? '<div class="bill-actions sum-actions">' +
+      '<button type="button" class="btn" data-inv-act="edit">Edit</button>' +
+      '<button type="button" class="btn" data-inv-act="send">' + (late ? "Send reminder" : inv.emailed_at ? "Email again" : "Email invoice") + "</button>" +
+      (u && u.pm_id ? '<button type="button" class="btn" data-inv-act="charge">Debit the bank now</button>' : "") +
+      '<button type="button" class="btn btn-danger" data-inv-act="void">Void</button></div>' +
+      '<form class="field-row inv-record" id="inv-record"><label class="field"><span>Paid outside the site, by</span>' +
+      '<input class="input" id="inv-note" placeholder="Check 1042"></label>' +
+      '<button type="submit" class="btn field-btn">Record payment</button></form>' : "";
+    // History, from the invoice's own dates and its payments, newest first.
+    const hist = [];
+    if (inv.issued_on) hist.push([inv.issued_on, "Issued"]);
+    if (inv.emailed_at) hist.push([ymd(new Date(inv.emailed_at)), "Emailed to the owners"]);
+    if (inv.autopay_tried_on) hist.push([inv.autopay_tried_on, "Autopay tried"]);
+    if (inv.reminded_on) hist.push([inv.reminded_on, "Reminder sent"]);
+    if (inv.alerted_on) hist.push([inv.alerted_on, "Banking holder told it is unpaid"]);
+    pays.forEach((p) => hist.push([paidDay(p), (PAYMENT_LABEL[p.status] || p.status) + ", " + fmtCents(p.amount_cents) + ", " +
+      (PAY_METHOD[p.method] || p.method).toLowerCase() + (p.failure ? ". " + p.failure : "")]));
+    if (inv.status === "paid" && inv.paid_on) hist.push([inv.paid_on, "Paid in full"]);
+    hist.sort((a, b) => b[0].localeCompare(a[0]));
+    el.innerHTML = '<button type="button" class="btn btn-back" id="inv-back">' + CHEVRON + "Back</button>" +
+      '<section class="bill-panel bill-top tone-blue" aria-label="Invoice ' + esc(inv.number) + '"><dl class="sum-list">' +
+        fact("Invoice", esc(inv.number), esc(invoiceType(inv))) +
+        fact("Apartment", u ? '<a href="/apartment/' + u.id + '" data-route>' + esc(unitLabel(u)) + "</a>" : "") +
+        fact("Customer", String(u ? u.name : "").split(" / ").map((n) => '<span class="sum-name">' + esc(n) + "</span>").join("")) +
+        fact("Amount due", esc(fmtCents(due)), st.label, st.badge === "high" ? "is-late" : "") + "</dl>" + actions + "</section>" +
+      // The invoice itself, laid out like a printed one.
+      '<article class="invoice-doc" aria-label="Invoice ' + esc(inv.number) + '">' +
+        '<header class="doc-head"><div class="doc-from"><img src="/logo.svg" width="44" height="44" alt=""><div><div class="doc-org">' +
+          esc(CFG.BUILDING_NAME || "372 12th") + '</div><div class="muted">Condominium board</div></div></div>' +
+          '<div class="doc-title"><div class="doc-word">Invoice</div><div class="muted">No. ' + esc(inv.number) + "</div></div></header>" +
+        '<div class="doc-meta"><div><div class="doc-label">Bill to</div>' +
+          String(u ? u.name : "").split(" / ").map((n) => "<div>" + esc(n) + "</div>").join("") +
+          (u ? "<div>" + esc(unitLabel(u)) + "</div>" : "") + "</div>" +
+          '<dl class="doc-dates">' + row("Invoice date", esc(fmtDate(inv.issued_on))) + row("Due date", esc(fmtDate(inv.due_date))) +
+          row("Type", esc(invoiceType(inv))) + row("Status", payBadge(inv) + (open && !inv.emailed_at ? ' <span class="muted">Not emailed</span>' : "")) + "</dl></div>" +
+        '<table class="doc-lines"><thead><tr><th scope="col">Description</th><th scope="col" class="t-num">Amount</th></tr></thead>' +
+          "<tbody><tr><td>" + esc(inv.description) + '</td><td class="t-num">' + esc(fmtCents(inv.amount_cents)) + "</td></tr></tbody></table>" +
+        '<dl class="doc-totals">' + row("Total", esc(fmtCents(inv.amount_cents))) + row("Paid", esc(fmtCents(paid))) +
+          '<div class="doc-due"><dt>Amount due</dt><dd>' + esc(fmtCents(due)) + "</dd></div></dl>" +
+      "</article>" +
+      '<p class="acct-balance">Account balance for ' + esc(u ? unitLabel(u) : "this apartment") + ": <b>" + esc(fmtCents(balance)) + "</b></p>" +
+      '<h3 class="bill-sub">Payments</h3>' + (pays.length
+        ? '<div class="table-wrap"><table class="table table-plain" id="inv-payments"><thead><tr><th scope="col">Date</th>' +
+          '<th scope="col" class="t-num">Amount</th><th scope="col">Method</th><th scope="col">Status</th><th scope="col">View</th></tr></thead><tbody>' +
+          pays.map((p) => {
+            const bad = p.status === "failed" || p.status === "disputed";
+            const link = stripeLink(p);
+            return '<tr class="' + (bad ? "row-overdue" : "row-plain") + '"><td class="t-date">' + esc(fmtDate(paidDay(p))) + "</td>" +
+              '<td class="t-num">' + esc(fmtCents(p.amount_cents)) + (p.fee_cents ? '<div class="t-desc">Fee ' + esc(fmtCents(p.fee_cents)) + "</div>" : "") + "</td>" +
+              "<td>" + esc(PAY_METHOD[p.method] || p.method) + (p.note ? '<div class="t-desc">' + esc(p.note) + "</div>" : "") + "</td>" +
+              "<td>" + esc(PAYMENT_LABEL[p.status] || p.status) + (p.failure ? '<div class="t-desc">' + esc(p.failure) + "</div>" : "") + "</td>" +
+              "<td>" + (link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener">View in Stripe<span class="visually-hidden"> (opens in a new tab)</span></a>' : "") + "</td></tr>";
+          }).join("") + "</tbody></table></div>"
+        : '<p class="none">No payments yet.</p>') +
+      '<h3 class="bill-sub">History</h3><ul class="pay-list">' +
+        hist.map((h) => '<li class="pay-line"><span class="hist-date">' + esc(fmtDate(h[0])) + "</span> " + esc(h[1]) + "</li>").join("") + "</ul>";
+  }
+  async function invoiceAct(what) {
+    const inv = S.invoices.find((i) => i.id === invoicePage);
     if (!inv || !isManager()) return;
+    if (what === "edit") { openInvoiceModal(inv); return; }
+    const late = inv.due_date < todayStr();
     try {
-      if ((await fn(inv)) === false) return;
-      closeModal("invoice-modal");
-      toast(done);
+      if (what === "void") {
+        if (!confirm("Void invoice " + inv.number + "? It will no longer be owed.")) return;
+        Object.assign(inv, (await getStore().update("invoices", inv.id, { status: "void" })) || { status: "void" });
+        toast("Voided.");
+      } else if (what === "send") {
+        toast("Sending...", false, true);
+        const r = await billingCall("send", { invoice: inv.id });
+        if (!r.sent) throw new Error("The email could not be sent.");
+        inv.emailed_at = inv.emailed_at || new Date().toISOString();
+        if (late) inv.reminded_on = todayStr();
+        toast(late ? "Reminder sent." : "Emailed.");
+      } else if (what === "charge") {
+        if (!confirm("Take " + fmtCents(dueOf(inv)) + " from the linked bank account now?")) return;
+        toast("Processing...", false, true);
+        await billingCall("charge", { invoice: inv.id });
+        toast("Payment started.");
+      }
       await refreshBilling();
     } catch (err) { billFail(err); }
   }
-  $("if-void").addEventListener("click", () => invoiceAction(async (inv) => {
-    if (!confirm("Void invoice " + inv.number + "? It will no longer be owed.")) return false;
-    Object.assign(inv, (await getStore().update("invoices", inv.id, { status: "void" })) || { status: "void" });
-  }, "Voided."));
-  $("if-mark-paid").addEventListener("click", () => invoiceAction(async (inv) => {
-    const note = $("if-note").value.trim();
-    if (!note) throw invalid("Say how it was paid, such as Check 1042.", $("if-note"));
-    const now = new Date().toISOString();
-    S.payments.push(await getStore().insert("payments", { invoice_id: inv.id, unit_id: inv.unit_id,
-      amount_cents: inv.amount_cents, method: "manual", status: "succeeded", note, settled_at: now, created_at: now }));
-    const patch = { status: "paid", paid_on: todayStr() };
-    Object.assign(inv, (await getStore().update("invoices", inv.id, patch)) || patch);
-  }, "Recorded."));
-  $("if-note").addEventListener("keydown", (e) => {
-    if (e.key === "Enter") { e.preventDefault(); $("if-mark-paid").click(); }
+  $("billing-invoice").addEventListener("click", (e) => {
+    if (e.target.closest("#inv-back")) { closeInvoicePage(); showView("billing"); return; }
+    const b = e.target.closest("[data-inv-act]");
+    if (b) invoiceAct(b.dataset.invAct);
   });
-  $("if-send").addEventListener("click", () => invoiceAction(async (inv) => {
-    const r = await billingCall("send", { invoice: inv.id });
-    if (!r.sent) throw new Error("The email could not be sent.");
-    inv.emailed_at = new Date().toISOString();
-  }, "Emailed."));
-  $("if-charge").addEventListener("click", () => invoiceAction(async (inv) => {
-    if (!confirm("Take " + fmtCents(inv.amount_cents) + " from the linked bank account now?")) return false;
-    await billingCall("charge", { invoice: inv.id });
-  }, "Payment started."));
+  $("billing-invoice").addEventListener("submit", async (e) => {
+    if (e.target.id !== "inv-record") return;
+    e.preventDefault();
+    const inv = S.invoices.find((i) => i.id === invoicePage);
+    if (!inv || !isManager()) return;
+    try {
+      const note = $("inv-note").value.trim();
+      if (!note) throw invalid("Say how it was paid, such as Check 1042.", $("inv-note"));
+      const now = new Date().toISOString();
+      S.payments.push(await getStore().insert("payments", { invoice_id: inv.id, unit_id: inv.unit_id,
+        amount_cents: dueOf(inv), method: "manual", status: "succeeded", note, settled_at: now, created_at: now }));
+      const patch = { status: "paid", paid_on: todayStr() };
+      Object.assign(inv, (await getStore().update("invoices", inv.id, patch)) || patch);
+      toast("Recorded.");
+      await refreshBilling();
+    } catch (err) { billFail(err); }
+  });
 
-  // ---------------- repeating charge modal ----------------
-  function openPlanModal(p) {
-    $("plan-modal-title").textContent = p ? p.name : "Add recurring charge";
+  // ---------------- a recurring charge's pages ----------------
+  // Opening a charge shows a read only page at "/charge/<id>", like Bill.com's
+  // recurring invoice, with Edit recurring, Pause or Resume and Delete. Edit
+  // recurring, and Add recurring charge, open the form as a page of its own
+  // at "/charge/<id>/edit" and "/charge/new". Evan asked for both on
+  // 2026-12-02 in place of the dialog.
+  let chargePage = null, chargeEdit = false;
+  function planAmountOn(p, base, due) {
+    let cents = base;
+    for (let n = p.next_increase_on; p.increase_percent != null && n && n <= due; n = advanceDate(n, "annual", 1)) {
+      cents = Math.round(cents * (1 + Number(p.increase_percent) / 100));
+    }
+    return cents;
+  }
+  // The next few cycles a charge will bill, with the day each invoice goes out.
+  function planCycles(p, count) {
+    const out = [];
+    for (let k = 0; k < 2400 && out.length < count; k++) {
+      const due = k ? advanceDate(p.first_due, p.frequency, k) : p.first_due;
+      if (!due || (p.ends_on && due > p.ends_on)) break;
+      if (due < todayStr()) continue;
+      const d = new Date(due + "T00:00:00");
+      d.setDate(d.getDate() - (Number(p.issue_days_before) || 0));
+      const total = S.planAmounts.filter((a) => a.plan_id === p.id).reduce((n, a) => n + planAmountOn(p, a.amount_cents, due), 0);
+      out.push({ due, out: ymd(d), total });
+    }
+    return out;
+  }
+  function openChargePage(p, edit) {
+    chargePage = p ? p.id : "new";
+    chargeEdit = !!edit || !p;
+    invoicePage = null;
+    renderBilling();
+    showView("billing");
+    window.scrollTo(0, 0);
+    if (chargeEdit && isManager()) $("pf-name").focus();
+  }
+  function closeChargePage() {
+    if (!chargePage) return;
+    chargePage = null;
+    chargeEdit = false;
+    renderBilling();
+  }
+  function renderChargePage() {
+    const el = $("billing-charge");
+    const p = S.plans.find((x) => x.id === chargePage);
+    if (!p) { chargePage = null; el.innerHTML = ""; return; }
+    const st = planStatus(p);
+    const amounts = S.planAmounts.filter((a) => a.plan_id === p.id);
+    const total = amounts.reduce((n, a) => n + a.amount_cents, 0);
+    const cycles = p.active === false ? [] : planCycles(p, 3);
+    const made = S.invoices.filter((i) => i.plan_id === p.id).sort((a, b) => b.due_date.localeCompare(a.due_date) || b.number - a.number);
+    const fact = (label, value, note, cls) => '<div class="sum-item' + (cls ? " " + cls : "") + '"><dt>' + label + "</dt><dd>" +
+      '<span class="sum-value">' + value + "</span>" + (note ? '<span class="sum-note">' + note + "</span>" : "") + "</dd></div>";
+    const row = (k, v) => "<div><dt>" + k + "</dt><dd>" + v + "</dd></div>";
+    const mgr = isManager();
+    el.innerHTML = '<button type="button" class="btn btn-back" id="charge-back">' + CHEVRON + "All recurring charges</button>" +
+      '<section class="bill-panel bill-top tone-blue" aria-label="' + esc(p.name) + '"><dl class="sum-list">' +
+        fact("Charge", esc(p.name), esc(PLAN_LABEL[p.frequency] + ", " + termsLabel(p.issue_days_before))) +
+        fact("Status", '<span class="badge ' + (st === "Active" ? "badge-done" : "badge-canceled") + '">' + st + "</span>") +
+        fact("Next due", cycles[0] ? esc(fmtDate(cycles[0].due)) : "None", cycles[0] ? "Invoice goes out " + esc(fmtDate(cycles[0].out)) : "") +
+        fact("Total", esc(fmtCents(total)), "each time") + "</dl>" +
+        (mgr ? '<div class="bill-actions sum-actions"><button type="button" class="btn btn-primary" data-charge-act="edit">Edit recurring</button>' +
+          '<button type="button" class="btn" data-charge-act="pause">' + (p.active === false ? "Resume" : "Pause") + "</button>" +
+          '<button type="button" class="btn btn-danger" data-charge-act="delete">Delete</button></div>' : "") + "</section>" +
+      '<section class="bill-panel tone-blue"><h3 class="bill-sub bill-sub-first">Schedule</h3><dl class="receipt">' +
+        row("Repeats", esc(PLAN_LABEL[p.frequency])) + row("Payment terms", esc(termsLabel(p.issue_days_before))) +
+        row("Ends", p.ends_on ? esc(fmtDate(p.ends_on)) : "Never") +
+        row("Yearly increase", p.increase_percent != null && p.next_increase_on
+          ? esc(Number(p.increase_percent) + "%, next on " + fmtDate(p.next_increase_on)) : "None") + "</dl></section>" +
+      '<h3 class="bill-sub">Amounts</h3><div class="table-wrap"><table class="table table-plain"><thead><tr><th scope="col">Apartment</th>' +
+        '<th scope="col">Customer</th><th scope="col" class="t-num">Amount</th></tr></thead><tbody>' +
+        sortedUnits().filter((u) => amounts.some((a) => a.unit_id === u.id)).map((u) => {
+          const a = amounts.find((x) => x.unit_id === u.id);
+          return '<tr class="row-plain"><td><a href="/apartment/' + u.id + '" data-route>' + esc(unitLabel(u)) + "</a></td><td>" + esc(u.name) + "</td>" +
+            '<td class="t-num">' + esc(fmtCents(a.amount_cents)) + "</td></tr>";
+        }).join("") + '</tbody><tfoot><tr><th scope="row" colspan="2">Total</th><td class="t-num">' + esc(fmtCents(total)) + "</td></tr></tfoot></table></div>" +
+      (cycles.length ? '<h3 class="bill-sub">Coming up</h3><div class="table-wrap"><table class="table table-plain"><thead><tr><th scope="col">Due date</th>' +
+        '<th scope="col">Invoice goes out</th><th scope="col" class="t-num">Total</th></tr></thead><tbody>' +
+        cycles.map((c) => '<tr class="row-plain"><td class="t-date">' + esc(fmtDate(c.due)) + '</td><td class="t-date">' + esc(fmtDate(c.out)) +
+          '</td><td class="t-num">' + esc(fmtCents(c.total)) + "</td></tr>").join("") + "</tbody></table></div>" : "") +
+      '<h3 class="bill-sub">Invoices made</h3>' + (made.length ? '<div class="table-wrap"><table class="table"><thead><tr><th scope="col">Invoice</th>' +
+        '<th scope="col">Apartment</th><th scope="col">Due date</th><th scope="col">Status</th><th scope="col" class="t-num">Amount due</th></tr></thead><tbody>' +
+        made.map((i) => {
+          const u = unitById(i.unit_id);
+          return '<tr class="' + (payStatus(i).badge === "high" ? "row-overdue" : "row-plain") + '" data-invoice="' + i.id + '"><td><button type="button" class="row-open" data-invoice="' + i.id + '">' +
+            esc(i.number) + "</button></td><td>" + esc(u ? unitLabel(u) : "") + '</td><td class="t-date">' + esc(fmtDate(i.due_date)) + "</td><td>" +
+            payBadge(i) + '</td><td class="t-num">' + esc(fmtCents(dueOf(i))) + "</td></tr>";
+        }).join("") + "</tbody></table></div>" : '<p class="none">None yet.</p>');
+  }
+  $("billing-charge").addEventListener("click", async (e) => {
+    if (e.target.closest("#charge-back")) { closeChargePage(); showView("billing"); return; }
+    const b = e.target.closest("[data-charge-act]");
+    const p = b && S.plans.find((x) => x.id === chargePage);
+    if (!p || !isManager()) return;
+    const what = b.dataset.chargeAct;
+    if (what === "edit") { openChargePage(p, true); return; }
+    try {
+      if (what === "pause") {
+        const active = p.active === false;
+        Object.assign(p, (await getStore().update("plans", p.id, { active })) || { active });
+        p.active = active;
+        toast(active ? "Resumed." : "Paused.");
+        renderBilling();
+      } else if (what === "delete") {
+        if (!confirm("Delete this recurring charge? Invoices already made stay.")) return;
+        await getStore().remove("plans", p.id);
+        S.plans = S.plans.filter((x) => x.id !== p.id);
+        S.planAmounts = S.planAmounts.filter((a) => a.plan_id !== p.id);
+        S.invoices.forEach((i) => { if (i.plan_id === p.id) i.plan_id = null; });
+        toast("Deleted.");
+        closeChargePage();
+        showView("billing");
+      }
+    } catch (err) { billFail(err); }
+  });
+
+  // The form page. Amounts are a table of apartment, customer and amount,
+  // with a total that follows the typing.
+  function fillChargeForm(p) {
+    $("plan-page-title").textContent = p ? "Edit " + p.name : "Add recurring charge";
     $("pf-id").value = p ? p.id : "";
     $("pf-name").value = p ? p.name : "";
     $("pf-frequency").value = p ? p.frequency : "monthly";
@@ -3353,21 +3590,29 @@
     $("pf-percent").value = p && p.increase_percent != null ? Number(p.increase_percent) : "";
     $("pf-increase").value = p ? (p.next_increase_on || "") : "";
     // A new charge starts Active or Paused. An existing one is paused and
-    // resumed with its own button.
+    // resumed from its page.
     $("pf-status-field").hidden = !!p;
     $("pf-status").value = "active";
-    $("pf-pause").hidden = !p;
-    $("pf-pause").textContent = p && p.active === false ? "Resume" : "Pause";
-    amountRows("pf-units", (u) => {
-      const a = p && S.planAmounts.find((x) => x.plan_id === p.id && x.unit_id === u.id);
-      return a ? a.amount_cents : null;
-    });
-    $("pf-delete").hidden = !p;
     lockForm("plan-form", !isManager());
-    openModal("plan-modal");
-    if (isManager()) $("pf-name").focus();
+    $("pf-units").innerHTML = sortedUnits().map((u) => {
+      const a = p && S.planAmounts.find((x) => x.plan_id === p.id && x.unit_id === u.id);
+      return '<tr class="row-plain"><td>' + esc(unitLabel(u)) + "</td><td>" + esc(u.name) + '</td><td class="t-num">' +
+        '<input class="input amount-input" inputmode="decimal" placeholder="0.00" aria-label="Amount for ' + esc(unitLabel(u)) +
+        '" data-unit-amount="' + u.id + '" value="' + esc(centsInput(a ? a.amount_cents : null)) + '"></td></tr>';
+    }).join("");
+    chargeTotal();
   }
-  $("btn-new-plan").addEventListener("click", () => openPlanModal(null));
+  function chargeTotal() {
+    let n = 0;
+    $("pf-units").querySelectorAll("[data-unit-amount]").forEach((el) => { const c = toCents(el.value); if (c > 0) n += c; });
+    $("pf-total").textContent = fmtCents(n);
+  }
+  $("pf-units").addEventListener("input", chargeTotal);
+  $("pf-back").addEventListener("click", () => {
+    const p = S.plans.find((x) => x.id === chargePage);
+    if (p) openChargePage(p, false); else { closeChargePage(); showView("billing"); }
+  });
+  $("btn-new-plan").addEventListener("click", () => openChargePage(null, true));
 
   $("plan-form").addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -3404,37 +3649,11 @@
           S.planAmounts.push(await getStore().insert("planAmounts", { plan_id: plan.id, unit_id: u.id, amount_cents: want }));
         }
       }
-      closeModal("plan-modal");
       toast("Saved.");
-      renderBilling();
+      openChargePage(plan, false);
     } catch (err) { billFail(err); }
   });
 
-  $("pf-pause").addEventListener("click", async () => {
-    const plan = S.plans.find((x) => x.id === $("pf-id").value);
-    if (!plan || !isManager()) return;
-    const active = plan.active === false;
-    try {
-      Object.assign(plan, (await getStore().update("plans", plan.id, { active })) || { active });
-      plan.active = active;
-      closeModal("plan-modal");
-      toast(active ? "Resumed." : "Paused.");
-      renderBilling();
-    } catch (err) { billFail(err); }
-  });
-  $("pf-delete").addEventListener("click", async () => {
-    const id = $("pf-id").value;
-    if (!id || !isManager() || !confirm("Delete this recurring charge? Invoices already made stay.")) return;
-    try {
-      await getStore().remove("plans", id);
-      S.plans = S.plans.filter((p) => p.id !== id);
-      S.planAmounts = S.planAmounts.filter((a) => a.plan_id !== id);
-      S.invoices.forEach((i) => { if (i.plan_id === id) i.plan_id = null; });
-      closeModal("plan-modal");
-      toast("Deleted.");
-      renderBilling();
-    } catch (err) { billFail(err); }
-  });
 
   // ------------------------------------------------------------------
   // Reminder settings
@@ -3596,6 +3815,8 @@
     // The dashboard is plain "/".
     const tag = name === "board" ? "people" : name !== "billing" ? name
       : ownerView() ? (mineTab === "invoices" ? "mine" : "mine/" + mineTab)
+      : invoicePage ? "invoice/" + invoicePage
+      : chargePage ? "charge/" + chargePage + (chargeEdit && chargePage !== "new" ? "/edit" : "")
       : unitPage ? "apartment/" + unitPage + (unitTab === "members" ? "" : "/" + unitTab)
       : billTab === "units" ? "billing" : "billing/" + billTab;
     setAddress(tag === "dashboard" ? "" : tag);
@@ -3611,7 +3832,7 @@
     role: ["board", (id) => roleById(id), (x) => openRoleModal(x)],
     fixture: ["fixtures", (id) => S.fixtures.find((y) => y.id === id), (x) => openFixtureModal(x)],
     schedule: ["schedules", (id) => S.schedules.find((y) => y.id === id), (x) => openScheduleModal(x)],
-    invoice: ["billing", (id) => S.invoices.find((y) => y.id === id), (x) => { setBillTab("invoices"); openInvoiceModal(x); }],
+    invoice: ["billing", (id) => S.invoices.find((y) => y.id === id), (x) => openInvoicePage(x)],
   };
   // Addresses are paths, such as /tasks, /billing/invoices or /task/<id>,
   // since Evan wanted a reload to stay put without a "#". Cloudflare Pages
@@ -3620,7 +3841,7 @@
   // an absolute address. Emails sent before 2026-12-02 link to "#tasks"
   // and the like, which adoptOldHash() turns into the path. A "#" that is
   // not a route, such as the skip link's "#main", is left alone.
-  const ROUTE_KINDS = new Set([...VIEWS, "people", "mine", "apartment", ...Object.keys(ROUTES)]);
+  const ROUTE_KINDS = new Set([...VIEWS, "people", "mine", "apartment", "charge", ...Object.keys(ROUTES)]);
   function setAddress(path) {
     try { history.replaceState(null, "", "/" + path + location.search); } catch (e) { /* file:// in some browsers */ }
   }
@@ -3648,10 +3869,17 @@
     if (viewAs === "owner") { viewAs = "board"; renderBilling(); }
     if (kind === "apartment") {
       const u = unitById(id);
+      invoicePage = null;
       if (u) openUnitPage(u, sub); else { unitPage = null; showView("billing"); }
       return;
     }
-    if (kind === "billing") { unitPage = null; renderBilling(); }
+    if (kind === "charge") {
+      const p = S.plans.find((x) => x.id === id);
+      unitPage = null;
+      if (p || id === "new") openChargePage(p || null, sub === "edit" || !p); else { chargePage = null; showView("billing"); }
+      return;
+    }
+    if (kind === "billing") { unitPage = null; invoicePage = null; chargePage = null; renderBilling(); }
     if (kind === "billing" && id) setBillTab(id);
     if (VIEWS.includes(kind)) { showView(kind); return; }
     const r = ROUTES[kind];
@@ -3678,7 +3906,7 @@
   document.querySelectorAll(".tab").forEach((tab) =>
     tab.addEventListener("click", () => {
       // The Billing tab goes back to the list from an apartment's page.
-      if (tab.dataset.tab === "billing") closeUnitPage();
+      if (tab.dataset.tab === "billing") { invoicePage = null; chargePage = null; chargeEdit = false; closeUnitPage(); renderBilling(); }
       showView(tab.dataset.tab);
       closeSidebar();
       window.scrollTo(0, 0);
@@ -3747,9 +3975,9 @@
     const uc = e.target.closest("[data-unit]");
     if (uc) { const u = unitById(uc.dataset.unit); if (u) openUnitPage(u); return; }
     const ic = e.target.closest("[data-invoice]");
-    if (ic) { const i = S.invoices.find((y) => y.id === ic.dataset.invoice); if (i) openInvoiceModal(i); return; }
+    if (ic) { const i = S.invoices.find((y) => y.id === ic.dataset.invoice); if (i) openInvoicePage(i); return; }
     const pc = e.target.closest("[data-plan]");
-    if (pc) { const p = S.plans.find((y) => y.id === pc.dataset.plan); if (p) openPlanModal(p); return; }
+    if (pc) { const p = S.plans.find((y) => y.id === pc.dataset.plan); if (p) openChargePage(p, false); return; }
   });
 
   $("btn-new-task").addEventListener("click", () => openTaskModal(null));
