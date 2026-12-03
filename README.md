@@ -394,7 +394,7 @@ Do this in Stripe's test mode first, then go live.
 4. Add any owner who is not there yet on the People tab, with Add
    resident or owner. Untick Lives in the building for an owner who lives
    elsewhere. Then, on the Billing tab under Apartments, open each
-   apartment and tick its owners on its Members tab. Only owners with an
+   apartment and add its owners on its Members tab. Only owners with an
    email can sign in.
 5. In Cloudflare Access, add those owners' emails to the `372 12th`
    application's policy.
@@ -465,7 +465,7 @@ To go live:
    same webhook endpoint with the same events and API version, and set the
    live secret key and the live signing secret with the two
    `supabase secrets set` commands above.
-5. Check every apartment: its owners ticked on its Members tab, each
+5. Check every apartment: its owners listed on its Members tab, each
    with an email on the People tab, and each email on the Cloudflare Access
    policy.
 6. Under Recurring charges, open Common charges, check the amounts and the

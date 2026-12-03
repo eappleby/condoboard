@@ -689,7 +689,8 @@ body:not(.is-manager) .manager-only { display: none !important; }
 #billing-unit > * + * { margin-top: 22px; }
 #billing-unit .subtabs { margin-top: 26px; }
 .btn-back { gap: 6px; }
-.unit-members { display: flex; flex-direction: column; gap: 16px; }
+.unit-add { margin-top: 18px; align-items: flex-end; }
+#unit-panel-members .bill-list { margin-top: 0; border-top: 0; }
 .unit-facts { margin: 0; display: grid; gap: 14px; }
 .unit-facts > div { display: flex; align-items: center; gap: 16px; }
 .unit-facts dt { flex: 0 0 140px; color: var(--text-soft); }

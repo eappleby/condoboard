@@ -329,8 +329,8 @@ chosen. They name apartments by number only, never by owner, so the list
 holds when owners change. Recurring charges, which Evan renamed from
 Repeating charges, is a sortable table, `renderPlans()`: Charge, Repeats,
 Terms, Next due, Total and Status. The invoice list follows Bill.com's, by
-Evan's choice: Invoice, Apartment, Customer, Type, Invoice date, Due date,
-Status and Amount due. `payStatus()` gives Unpaid, Past due, Partly paid,
+Evan's choice: Invoice, Apartment, Customer, Type (One time or Recurring
+only), Invoice date, Due date, Status, Total and Amount due. `payStatus()` gives Unpaid, Past due, Partly paid,
 Processing, Paid or Void, and `paidOf()` and `dueOf()` work out what has
 reached the building and what is left from the payments. The invoice
 dialog is only the form, for a new invoice or Edit, with no Cancel button
@@ -371,9 +371,10 @@ the list, from `renderUnitPage()`, at `/apartment/<id>` or
 `/apartment/<id>/<tab>`: All apartments to go back, a summary of owners,
 apartment, balance due and paid this year, then Members, Bank account,
 Invoices and Totals. Evan asked for it on 2026-12-02 in place of the
-apartment dialog. Members is tick boxes for the banking holder, with
-anyone tied elsewhere shown in grey as "(now Apt 1)", and a list of names
-for everyone else. People are added and edited on the People tab: Evan
+apartment dialog. Members lists only the people tied to the apartment, as
+Evan asked. The banking holder has Remove on each and an Add a member
+select of everyone else, naming where a person is tied now as
+"(now Apt 1)", and each change saves at once through `tieMember()`. People are added and edited on the People tab: Evan
 removed Add a person and Edit from the apartment, so do not bring them
 back. Bank account says whether autopay is on and whether a bank is
 linked, never which. Totals is invoiced and paid by year. `unitPage` and

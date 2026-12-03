@@ -2838,8 +2838,8 @@
       number: (i) => Number(i.number),
       apt: (i) => { const u = unitById(i.unit_id); return u ? apartment(u.apartment) || u.name : null; },
       customer: (i) => { const u = unitById(i.unit_id); return u ? u.name : null; },
-      type: (i) => invoiceType(i), issued: (i) => i.issued_on || null, due: (i) => i.due_date || null,
-      status: (i) => payStatus(i).rank, amount: (i) => dueOf(i),
+      type: (i) => (i.plan_id ? "Recurring" : "One time"), issued: (i) => i.issued_on || null, due: (i) => i.due_date || null,
+      status: (i) => payStatus(i).rank, total: (i) => i.amount_cents, amount: (i) => dueOf(i),
     });
     markSort($("invoice-table"), invoiceSort);
     // Like Bill.com's list: one row per invoice, with what is still due.
@@ -2850,10 +2850,11 @@
         '<td><button type="button" class="row-open" data-invoice="' + i.id + '">' + esc(i.number) + "</button></td>" +
         "<td>" + esc(u ? unitLabel(u) : "") + "</td>" +
         "<td>" + esc(u ? u.name : "") + "</td>" +
-        "<td>" + esc(i.plan_id ? "Recurring" : "One time") + '<div class="t-desc">' + esc(i.description) + "</div></td>" +
+        "<td>" + esc(i.plan_id ? "Recurring" : "One time") + "</td>" +
         '<td class="t-date">' + esc(fmtDate(i.issued_on)) + "</td>" +
         '<td class="t-date' + (late ? " due-overdue" : "") + '">' + (late ? '<span class="visually-hidden">Past due </span>' : "") + esc(fmtDate(i.due_date)) + "</td>" +
         "<td>" + payBadge(i) + (i.status === "open" && !i.emailed_at ? '<div class="t-desc">Not emailed</div>' : "") + "</td>" +
+        '<td class="t-num">' + esc(fmtCents(i.amount_cents)) + "</td>" +
         '<td class="t-num">' + esc(fmtCents(dueOf(i))) + "</td></tr>";
     }).join("");
     $("invoice-empty").hidden = rows.length > 0;
@@ -3090,24 +3091,22 @@
     if (currentView === "billing") showView("billing");
   }
 
+  // Only the people tied to the apartment, as Evan asked. The banking
+  // holder removes one with Remove, and adds anyone else from the select,
+  // which says in grey where a person is tied now. Each change saves at once.
   function unitMembers(u) {
     const tied = peopleOfUnit(u.id).sort((a, b) => a.name.localeCompare(b.name));
-    if (!isManager()) {
-      return tied.length ? '<ul class="bill-list">' + tied.map((m) => '<li class="bill-row"><div class="bill-what"><div class="t-title">' +
-        esc(m.name) + "</div></div></li>").join("") + "</ul>" : '<p class="empty-note">Nobody is tied to this apartment yet.</p>';
-    }
-    // The people tied to it first, then everyone else, with where they are
-    // tied now in grey.
-    const mine = (m) => (m.billing_unit_id === u.id ? 0 : 1);
-    const people = S.members.slice().sort((a, b) => mine(a) - mine(b) || a.name.localeCompare(b.name));
-    return '<form id="unit-members-form" class="unit-members"><div class="check-list">' + people.map((m) => {
-      const other = m.billing_unit_id && m.billing_unit_id !== u.id ? unitById(m.billing_unit_id) : null;
-      return '<label class="checkbox-row check-field"><input type="checkbox" value="' + m.id + '"' +
-        (m.billing_unit_id === u.id ? " checked" : "") + "><span>" + esc(m.name) +
-        (other ? ' <span class="muted">(now ' + esc(unitLabel(other)) + ")</span>" : "") + "</span></label>";
-    }).join("") + "</div>" +
-      '<p class="hint">Each person also has to be on the Cloudflare Access policy before they can sign in.</p>' +
-      '<div><button type="submit" class="btn btn-primary" id="unit-members-save">Save</button></div></form>';
+    const mgr = isManager();
+    const list = tied.length ? '<ul class="bill-list">' + tied.map((m) => '<li class="bill-row"><div class="bill-what"><div class="t-title">' +
+      esc(m.name) + "</div></div>" + (mgr ? '<button type="button" class="btn" data-unit-remove="' + m.id + '">Remove<span class="visually-hidden"> ' +
+      esc(m.name) + "</span></button>" : "") + "</li>").join("") + "</ul>" : '<p class="none">Nobody is tied to this apartment yet.</p>';
+    if (!mgr) return list;
+    const others = S.members.filter((m) => m.billing_unit_id !== u.id).sort((a, b) => a.name.localeCompare(b.name));
+    return list + (others.length ? '<form class="field-row unit-add" id="unit-add-form"><label class="field"><span>Add a member</span>' +
+      '<select class="input" id="unit-add">' + others.map((m) => {
+        const other = m.billing_unit_id ? unitById(m.billing_unit_id) : null;
+        return '<option value="' + m.id + '">' + esc(m.name) + (other ? " (now " + esc(unitLabel(other)) + ")" : "") + "</option>";
+      }).join("") + '</select></label><button type="submit" class="btn field-btn">Add</button></form>' : "");
   }
   // The apartment's page names the bank, such as "Citibank checking x7890",
   // which Evan asked for. The Apartments table still says only On or Off.
@@ -3191,25 +3190,26 @@
     setUnitTab(UNIT_TABS[e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + n) % n], true);
   });
   onSortClick($("billing-unit"), () => unitInvoiceSort, renderUnitPage);
-  $("billing-unit").addEventListener("submit", async (e) => {
-    if (e.target.id !== "unit-members-form") return;
-    e.preventDefault();
-    const u = unitById(unitPage);
-    if (!u || !isManager()) return;
-    $("unit-members-save").disabled = true;
+  async function tieMember(id, unitId) {
+    const m = memberById(id);
+    if (!m || !isManager()) return;
     try {
-      for (const box of e.target.querySelectorAll("input[type=checkbox]")) {
-        const m = memberById(box.value);
-        const want = box.checked ? u.id : (m.billing_unit_id === u.id ? null : m.billing_unit_id || null);
-        if ((m.billing_unit_id || null) === want) continue;
-        await getStore().update("members", m.id, { billing_unit_id: want });
-        m.billing_unit_id = want;
-      }
+      await getStore().update("members", m.id, { billing_unit_id: unitId });
+      m.billing_unit_id = unitId;
       syncUnits();
       renderMembers();
       await refreshBilling();
-      toast("Saved.");
-    } catch (err) { billFail(err); if ($("unit-members-save")) $("unit-members-save").disabled = false; }
+      toast(unitId ? "Added." : "Removed.");
+    } catch (err) { billFail(err); }
+  }
+  $("billing-unit").addEventListener("submit", (e) => {
+    if (e.target.id !== "unit-add-form") return;
+    e.preventDefault();
+    if ($("unit-add").value) tieMember($("unit-add").value, unitPage);
+  });
+  $("billing-unit").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-unit-remove]");
+    if (b) tieMember(b.dataset.unitRemove, null);
   });
 
   // Rows of one amount per apartment, used by a new invoice and by a
@@ -3396,7 +3396,7 @@
             const bad = p.status === "failed" || p.status === "disputed";
             const link = stripeLink(p);
             return '<tr class="' + (bad ? "row-overdue" : "row-plain") + '"><td class="t-date">' + esc(fmtDate(paidDay(p))) + "</td>" +
-              '<td class="t-num">' + esc(fmtCents(p.amount_cents)) + (p.fee_cents ? '<div class="t-desc">Fee ' + esc(fmtCents(p.fee_cents)) + "</div>" : "") + "</td>" +
+              '<td class="t-num">' + esc(fmtCents(p.amount_cents)) + "</td>" +
               "<td>" + esc(PAY_METHOD[p.method] || p.method) + (p.note ? '<div class="t-desc">' + esc(p.note) + "</div>" : "") + "</td>" +
               "<td>" + esc(PAYMENT_LABEL[p.status] || p.status) + (p.failure ? '<div class="t-desc">' + esc(p.failure) + "</div>" : "") + "</td>" +
               "<td>" + (link ? '<a href="' + esc(link) + '" target="_blank" rel="noopener">View in Stripe<span class="visually-hidden"> (opens in a new tab)</span></a>' : "") + "</td></tr>";
