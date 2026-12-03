@@ -200,7 +200,8 @@ reinterpretation:
 customer id and the linked bank as `pm_id`, `pm_label` and `pm_mandate`.
 Only the owner sees the bank's name. The board's Apartments table and the
 apartment's dialog say only whether autopay is on, through
-`autopayLabel()`, by Evan's choice on 2026-12-02.
+`autopayLabel()`, by Evan's choice on 2026-12-02, as a green On or grey
+Off pill so it stands out.
 People are tied to an apartment by `board_members.billing_unit_id`, set from
 the apartment's dialog. An apartment's owners and number are its people,
 by Evan's rule that billing follows what is editable on the site:

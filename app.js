@@ -2767,7 +2767,8 @@
         '<td class="t-num">' + (each ? esc(fmtCents(each)) : "") + "</td>" +
         '<td class="t-num' + (late ? " due-overdue" : "") + '">' +
           (late ? '<span class="visually-hidden">Past due </span>' : "") + esc(fmtCents(balance)) + "</td>" +
-        "<td>" + esc(autopayLabel(u)) + "</td></tr>";
+        // Green for on and grey for off, the same pills as the statuses.
+        '<td><span class="badge ' + (autopayLabel(u) === "On" ? "badge-done" : "badge-canceled") + '">' + esc(autopayLabel(u)) + "</span></td></tr>";
     }).join("");
   }
 
