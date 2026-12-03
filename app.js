@@ -2327,8 +2327,8 @@
   // pay buttons, and the next payment. Then three tabs. The address carries
   // the tab, as "/mine/payments", so a reload stays put, and plain "/mine",
   // which the emails link to, is Invoices.
-  const MINE_TABS = ["invoices", "payments", "account"];
-  const MINE_TAB_LABEL = { invoices: "Invoices", payments: "Payments", account: "Account" };
+  const MINE_TABS = ["invoices", "payments", "totals", "account"];
+  const MINE_TAB_LABEL = { invoices: "Invoices", payments: "Payments", totals: "Yearly totals", account: "Account" };
   let mineTab = "invoices";
   const mineInvoiceSort = { key: null, dir: 1 };
   const minePaymentSort = { key: null, dir: 1 };
@@ -2387,29 +2387,14 @@
   function minePayments() {
     const rows = ME.payments.slice().sort((a, b) => String(b.settled_at || b.created_at).localeCompare(String(a.settled_at || a.created_at)));
     if (!rows.length) return '<p class="empty-note">No payments yet.</p>';
-    // Totals by year, for taxes and the owner's own books. Only money that
-    // reached the building counts, so processing, failed and refunded
-    // payments are left out.
-    const years = {};
-    rows.filter((p) => p.status === "succeeded").forEach((p) => {
-      const y = paidOn(p).slice(0, 4);
-      years[y] = years[y] || { paid: 0, fees: 0 };
-      years[y].paid += p.amount_cents;
-      years[y].fees += p.fee_cents || 0;
-    });
     const anyFees = rows.some((p) => p.fee_cents);
-    const yearRows = Object.keys(years).sort().reverse().map((y) => "<tr><td>" + y + '</td><td class="t-num">' +
-      esc(fmtCents(years[y].paid)) + "</td>" + (anyFees ? '<td class="t-num">' + esc(fmtCents(years[y].fees)) + "</td>" : "") + "</tr>");
     sortRows(rows, minePaymentSort, {
       date: (p) => paidOn(p), what: (p) => { const i = myInvoice(p.invoice_id); return i ? Number(i.number) : null; },
       method: (p) => PAY_METHOD[p.method], amount: (p) => p.amount_cents, fee: (p) => p.fee_cents || null,
       status: (p) => PAYMENT_LABEL[p.status],
     });
     const s = minePaymentSort;
-    return (yearRows.length ? '<div class="table-wrap year-wrap"><table class="table table-years"><thead><tr><th scope="col">Year</th>' +
-        '<th scope="col" class="t-num">Paid</th>' + (anyFees ? '<th scope="col" class="t-num">Card fees</th>' : "") +
-        "</tr></thead><tbody>" + yearRows.join("") + "</tbody></table></div>" : "") +
-      '<div class="toolbar"><button type="button" class="btn toolbar-end" data-bill="csv">Download CSV</button></div>' +
+    return '<div class="toolbar"><button type="button" class="btn toolbar-end" data-bill="csv">Download CSV</button></div>' +
       '<div class="table-wrap"><table class="table table-mine" id="mine-payment-table" data-sort-table="mine-payments"><thead><tr>' +
       sortHead(s, "date", "Date") + sortHead(s, "what", "For") + sortHead(s, "method", "Method") +
       sortHead(s, "amount", "Amount", "t-num") + (anyFees ? sortHead(s, "fee", "Card fee", "t-num") : "") + sortHead(s, "status", "Status") +
@@ -2425,6 +2410,26 @@
           (anyFees ? '<td class="t-num">' + (p.fee_cents ? esc(fmtCents(p.fee_cents)) : "") + "</td>" : "") +
           "<td>" + esc(PAYMENT_LABEL[p.status] || p.status) + (p.failure ? '<div class="t-desc">' + esc(p.failure) + "</div>" : "") + "</td></tr>";
       }).join("") + "</tbody></table></div>";
+  }
+
+  // Totals by year, on a tab of their own, for taxes and the owner's own
+  // books. Only money that reached the building counts, so processing,
+  // failed and refunded payments are left out.
+  function mineTotals() {
+    const years = {};
+    ME.payments.filter((p) => p.status === "succeeded").forEach((p) => {
+      const y = paidOn(p).slice(0, 4);
+      years[y] = years[y] || { paid: 0, fees: 0 };
+      years[y].paid += p.amount_cents;
+      years[y].fees += p.fee_cents || 0;
+    });
+    const list = Object.keys(years).sort().reverse();
+    if (!list.length) return '<p class="empty-note">No payments yet.</p>';
+    const anyFees = list.some((y) => years[y].fees);
+    return '<div class="table-wrap year-wrap"><table class="table table-years"><thead><tr><th scope="col">Year</th>' +
+      '<th scope="col" class="t-num">Paid</th>' + (anyFees ? '<th scope="col" class="t-num">Card fees</th>' : "") +
+      "</tr></thead><tbody>" + list.map((y) => "<tr><td>" + y + '</td><td class="t-num">' + esc(fmtCents(years[y].paid)) + "</td>" +
+        (anyFees ? '<td class="t-num">' + esc(fmtCents(years[y].fees)) + "</td>" : "") + "</tr>").join("") + "</tbody></table></div>";
   }
 
   function mineAccount(u) {
@@ -2462,8 +2467,8 @@
     const others = owners.filter((p) => p.id !== ME.member_id && !(ME.email && key(p.email) === key(ME.email)));
     return '<section class="bill-panel tone-blue"><h3 class="bill-sub bill-sub-first">Autopay</h3>' +
       '<div class="bill-auto">' + (u.bank
-        ? '<label class="switch-row"><input type="checkbox" id="bill-autopay"' + (u.autopay ? " checked" : "") + ">" +
-          "<span><b>Autopay</b><br><span class=\"muted\">" + esc(u.bank) + ", on each due date</span></span></label>" +
+        ? '<label class="switch-row switch-center"><input type="checkbox" id="bill-autopay"' + (u.autopay ? " checked" : "") + ">" +
+          "<span><b>Autopay</b><br><span class=\"muted\">" + esc(u.bank) + "</span></span></label>" +
           '<button type="button" class="btn" data-bill="forget">Remove bank</button>'
         : '<button type="button" class="btn btn-primary" data-bill="setup">Set up autopay</button>') + "</div>" +
       details +
@@ -2523,7 +2528,7 @@
       return;
     }
     const label = unitLabel(u);
-    const panels = { invoices: mineInvoices(), payments: minePayments(), account: mineAccount(u) };
+    const panels = { invoices: mineInvoices(), payments: minePayments(), totals: mineTotals(), account: mineAccount(u) };
     // A reload after a save rebuilds the page, so focus goes back to the
     // control that had it, found by its id.
     const had = el.contains(document.activeElement) && document.activeElement.id;
@@ -2574,23 +2579,28 @@
     document.querySelectorAll(".print-target").forEach((x) => x.classList.remove("print-target"));
   });
 
-  // The payments as a spreadsheet file, for the owner's own books.
-  function downloadPaymentsCsv() {
+  // A spreadsheet file made in the browser, for the owner's or the board's
+  // books.
+  function dollars(c) { return c ? (c / 100).toFixed(2) : "0.00"; }
+  function downloadCsv(name, header, rows) {
     const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
-    const dollars = (c) => (c ? (c / 100).toFixed(2) : "0.00");
-    const lines = [["Date", "Invoice", "For", "Method", "Amount", "Card fee", "Charged", "Status", "Note"].map(q).join(",")];
-    ME.payments.slice().sort((a, b) => paidOn(a).localeCompare(paidOn(b))).forEach((p) => {
-      const i = myInvoice(p.invoice_id);
-      lines.push([paidOn(p), i ? i.number : "", i ? i.description : "", PAY_METHOD[p.method] || p.method, dollars(p.amount_cents),
-        dollars(p.fee_cents), dollars(p.amount_cents + (p.fee_cents || 0)), PAYMENT_LABEL[p.status] || p.status, p.note || p.failure || ""].map(q).join(","));
-    });
+    const lines = [header, ...rows].map((r) => r.map(q).join(","));
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/csv" }));
-    a.download = "372-12th-" + unitLabel(ME.unit).toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-payments.csv";
+    a.download = name;
     document.body.appendChild(a);
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
+  function downloadPaymentsCsv() {
+    const rows = ME.payments.slice().sort((a, b) => paidOn(a).localeCompare(paidOn(b))).map((p) => {
+      const i = myInvoice(p.invoice_id);
+      return [paidOn(p), i ? i.number : "", i ? i.description : "", PAY_METHOD[p.method] || p.method, dollars(p.amount_cents),
+        dollars(p.fee_cents), dollars(p.amount_cents + (p.fee_cents || 0)), PAYMENT_LABEL[p.status] || p.status, p.note || p.failure || ""];
+    });
+    downloadCsv("372-12th-" + unitLabel(ME.unit).toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-payments.csv",
+      ["Date", "Invoice", "For", "Method", "Amount", "Card fee", "Charged", "Status", "Note"], rows);
   }
 
   // Stripe's pages collect the bank or card, then send the person back here.
@@ -2725,7 +2735,7 @@
   // The counters stay on top, and the rest is split over four tabs so the
   // page is not one long scroll. The address carries the tab, as
   // "#billing/invoices", so a reload stays put.
-  const BILL_TABS = ["units", "invoices", "plans", "settings"];
+  const BILL_TABS = ["units", "invoices", "payments", "plans", "settings"];
   let billTab = "units";
   function setBillTab(name, focus) {
     billTab = BILL_TABS.includes(name) ? name : "units";
@@ -2801,10 +2811,20 @@
   }
 
   const invoiceSort = { key: null, dir: 1 };
+  // Status, apartment, year due and a search of the description, number,
+  // apartment and owners, all together.
   function renderInvoices() {
-    const f = $("invoice-filter").value;
+    const f = $("invoice-filter").value, fu = $("invoice-unit").value, fy = $("invoice-year").value;
+    const words = $("invoice-search").value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     let rows = S.invoices.filter((i) =>
-      f === "all" ? true : f === "unpaid" ? (i.status === "open" || i.status === "processing") : i.status === f);
+      f === "all" ? true : f === "unpaid" ? (i.status === "open" || i.status === "processing") : i.status === f)
+      .filter((i) => (!fu || i.unit_id === fu) && (!fy || String(i.due_date).slice(0, 4) === fy))
+      .filter((i) => {
+        if (!words.length) return true;
+        const u = unitById(i.unit_id);
+        const hay = [i.description, i.number, u ? unitLabel(u) : "", u ? u.name : ""].join(" ").toLowerCase();
+        return words.every((w) => hay.includes(w));
+      });
     rows.sort((a, b) => f === "unpaid" ? a.due_date.localeCompare(b.due_date) || a.number - b.number
       : b.due_date.localeCompare(a.due_date) || b.number - a.number);
     sortRows(rows, invoiceSort, {
@@ -2827,7 +2847,104 @@
     }).join("");
     $("invoice-empty").hidden = rows.length > 0;
   }
-  $("invoice-filter").addEventListener("input", renderInvoices);
+  ["invoice-filter", "invoice-unit", "invoice-year", "invoice-search"].forEach((id) => $(id).addEventListener("input", renderInvoices));
+
+  // ---------------- the board's payments ----------------
+  // What each apartment has paid, this year and in all, then every payment,
+  // filtered by apartment and year. Only payments that reached the building
+  // count toward the totals, and card fees are left out of them, since the
+  // owner paid those to Stripe on top.
+  const paidSort = { key: null, dir: 1 };
+  const paymentSort = { key: null, dir: 1 };
+  function paidDay(p) { return ymd(new Date(p.settled_at || p.created_at)); }
+  function billYears() {
+    const ys = new Set([todayStr().slice(0, 4)]);
+    S.invoices.forEach((i) => i.due_date && ys.add(i.due_date.slice(0, 4)));
+    S.payments.forEach((p) => ys.add(paidDay(p).slice(0, 4)));
+    return [...ys].sort().reverse();
+  }
+  // The apartment and year selects, rebuilt from the data and keeping what
+  // was chosen.
+  function fillBillFilters() {
+    const units = sortedUnits().map((u) => ({ id: u.id, name: unitLabel(u) + (unitLabel(u) !== u.name ? ", " + u.name : "") }));
+    const years = billYears().map((y) => ({ id: y, name: y }));
+    [["invoice-unit", units, "All apartments"], ["payment-unit", units, "All apartments"],
+      ["invoice-year", years, "All years"], ["payment-year", years, "All years"]].forEach(([id, items, empty]) => {
+      const keep = $(id).value;
+      fillSelect($(id), items, items.some((x) => x.id === keep) ? keep : "", empty);
+    });
+  }
+  function renderBoardPayments() {
+    const year = todayStr().slice(0, 4);
+    const ok = S.payments.filter((p) => p.status === "succeeded");
+    const totals = sortedUnits().map((u) => {
+      const mine = ok.filter((p) => p.unit_id === u.id);
+      return { u, year: mine.filter((p) => paidDay(p).slice(0, 4) === year).reduce((n, p) => n + p.amount_cents, 0),
+        all: mine.reduce((n, p) => n + p.amount_cents, 0) };
+    });
+    sortRows(totals, paidSort, {
+      apt: (r) => apartment(r.u.apartment) || null, owners: (r) => r.u.name || null, year: (r) => r.year, all: (r) => r.all,
+    });
+    markSort($("paid-table"), paidSort);
+    $("paid-year-head").textContent = "Paid in " + year;
+    $("paid-tbody").innerHTML = totals.map((r) => '<tr class="row-plain" data-paid-unit="' + r.u.id + '">' +
+      '<td><button type="button" class="row-open" data-paid-unit="' + r.u.id + '">' + esc(unitLabel(r.u)) + "</button></td>" +
+      "<td>" + esc(r.u.name || "") + "</td>" +
+      '<td class="t-num">' + esc(fmtCents(r.year)) + "</td>" +
+      '<td class="t-num">' + esc(fmtCents(r.all)) + "</td></tr>").join("");
+    const sum = (k) => totals.reduce((n, r) => n + r[k], 0);
+    $("paid-tfoot").innerHTML = '<tr><th scope="row" colspan="2">Total</th><td class="t-num">' + esc(fmtCents(sum("year"))) +
+      '</td><td class="t-num">' + esc(fmtCents(sum("all"))) + "</td></tr>";
+
+    const rows = boardPaymentRows();
+    sortRows(rows, paymentSort, {
+      date: (p) => paidDay(p),
+      apt: (p) => { const u = unitById(p.unit_id); return u ? apartment(u.apartment) || u.name : null; },
+      what: (p) => { const i = S.invoices.find((x) => x.id === p.invoice_id); return i ? Number(i.number) : null; },
+      method: (p) => PAY_METHOD[p.method], amount: (p) => p.amount_cents, status: (p) => PAYMENT_LABEL[p.status],
+    });
+    markSort($("payment-table"), paymentSort);
+    $("payment-tbody").innerHTML = rows.map((p) => {
+      const u = unitById(p.unit_id);
+      const i = S.invoices.find((x) => x.id === p.invoice_id);
+      const bad = p.status === "failed" || p.status === "disputed";
+      return '<tr class="' + (bad ? "row-overdue" : "row-plain") + '"' + (i ? ' data-invoice="' + i.id + '"' : "") + ">" +
+        '<td class="t-date">' + esc(fmtDate(paidDay(p))) + "</td>" +
+        "<td>" + (u ? '<div class="t-title">' + esc(unitLabel(u)) + "</div>" +
+          (unitLabel(u) !== u.name ? '<div class="t-desc">' + esc(u.name) + "</div>" : "") : "") + "</td>" +
+        "<td>" + (i ? esc(i.description) + '<div class="t-desc">Invoice ' + esc(i.number) + "</div>" : "") + "</td>" +
+        "<td>" + esc(PAY_METHOD[p.method] || "") + (p.note ? '<div class="t-desc">' + esc(p.note) + "</div>" : "") + "</td>" +
+        '<td class="t-num">' + esc(fmtCents(p.amount_cents)) + "</td>" +
+        "<td>" + esc(PAYMENT_LABEL[p.status] || p.status) + (p.failure ? '<div class="t-desc">' + esc(p.failure) + "</div>" : "") + "</td></tr>";
+    }).join("");
+    $("payment-empty").hidden = rows.length > 0;
+    $("btn-payments-csv").hidden = !rows.length;
+  }
+  function boardPaymentRows() {
+    const fu = $("payment-unit").value, fy = $("payment-year").value;
+    return S.payments.filter((p) => (!fu || p.unit_id === fu) && (!fy || paidDay(p).slice(0, 4) === fy))
+      .sort((a, b) => paidDay(b).localeCompare(paidDay(a)));
+  }
+  ["payment-unit", "payment-year"].forEach((id) => $(id).addEventListener("input", renderBoardPayments));
+  // A row of totals filters the payments to that apartment.
+  $("paid-tbody").addEventListener("click", (e) => {
+    const r = e.target.closest("[data-paid-unit]");
+    if (!r) return;
+    $("payment-unit").value = r.dataset.paidUnit;
+    renderBoardPayments();
+    $("payment-unit").focus();
+  });
+  $("btn-payments-csv").addEventListener("click", () => {
+    const rows = boardPaymentRows().slice().reverse().map((p) => {
+      const u = unitById(p.unit_id);
+      const i = S.invoices.find((x) => x.id === p.invoice_id);
+      return [paidDay(p), u ? unitLabel(u) : "", u ? u.name : "", i ? i.number : "", i ? i.description : "", PAY_METHOD[p.method] || p.method,
+        dollars(p.amount_cents), dollars(p.fee_cents), PAYMENT_LABEL[p.status] || p.status, p.note || p.failure || ""];
+    });
+    downloadCsv("372-12th-payments.csv", ["Date", "Apartment", "Owners", "Invoice", "For", "Method", "Amount", "Card fee", "Status", "Note"], rows);
+  });
+
+
 
   function renderPlans() {
     $("plan-grid").innerHTML = S.plans.map((p) => {
@@ -2890,7 +3007,9 @@
     if (mine || !S.billing) return;
     renderBillingStats();
     renderUnits();
+    fillBillFilters();
     renderInvoices();
+    renderBoardPayments();
     renderPlans();
     renderBillingSettings();
   }
@@ -3502,6 +3621,8 @@
   onSortClick($("task-table"), () => taskSort, renderTaskTable);
   onSortClick($("unit-table"), () => unitSort, renderUnits);
   onSortClick($("invoice-table"), () => invoiceSort, renderInvoices);
+  onSortClick($("paid-table"), () => paidSort, renderBoardPayments);
+  onSortClick($("payment-table"), () => paymentSort, renderBoardPayments);
   onSortClick($("schedule-list"), (table) => scheduleSort(table.dataset.sortTable), renderSchedules);
 
   ["task-search", "filter-status", "filter-category", "filter-assignee"].forEach((id) =>

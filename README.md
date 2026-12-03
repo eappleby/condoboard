@@ -74,8 +74,11 @@ sample data and nothing is saved.
   (see Logins), because until then the database is open to anyone with the
   site address.
 * **Billing.** What every apartment owes, with four counters on top and
-  the rest on its own tabs: Apartments, Invoices, Repeating charges and
-  Settings. Apartments list by number. Every table on the site sorts by
+  the rest on its own tabs: Apartments, Invoices, Payments, Repeating
+  charges and Settings. Apartments list by number. Invoices filter by
+  status, apartment and year, with a search. Payments shows what each
+  apartment has paid this year and in all, then every payment, filtered by
+  apartment and year and downloadable as a CSV file. Every table on the site sorts by
   clicking a column heading. Repeating charges, such as the
   monthly common charges, become invoices on their own. Each has an amount
   per apartment, a next due date, payment terms (on the due date, or Net
@@ -87,12 +90,12 @@ sample data and nothing is saved.
   who holds the banking responsibility can change it. See Billing below.
 * **An owner's page.** A summary on top: the owners, the apartment, the
   balance due, and the next payment with its due date, with Pay by bank
-  and Pay by card for everything open. Then three tabs. Until the site
+  and Pay by card for everything open. Then four tabs. Until the site
   knows who has signed in it shows only Loading, so nobody sees tabs that
   are not theirs. Invoices lists every invoice, and each opens with its
   dates and payments and a Print button for the owner's records. Payments
-  lists every payment, totals what reached the building and the card fees
-  for each year, and downloads as a CSV file. Account links a bank for
+  lists every payment and downloads as a CSV file. Yearly totals shows
+  what reached the building and the card fees for each year. Account links a bank for
   autopay or removes it, changes the owner's own name and phone, and lists
   any other owners and the billing contact, who is the banking holder. The
   email is the sign in, so the billing contact changes it on the People

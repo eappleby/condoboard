@@ -453,6 +453,8 @@ textarea.input { min-height: 80px; }
 .switch-row input {
   width: 26px; height: 26px; margin: 2px 0 0; flex: 0 0 auto; accent-color: var(--primary);
 }
+.switch-center { align-items: center; }
+.switch-center input { margin: 0; }
 /* Disabled while a change is being saved. */
 .switch-row:has(input:disabled) { cursor: progress; opacity: .7; }
 
@@ -606,6 +608,10 @@ body:not(.is-manager) .manager-only { display: none !important; }
 .table .t-num { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .table th.t-num { text-align: right; }
 .bill-toolbar .field { flex: 0 1 200px; }
+.bill-toolbar .search-field { flex: 1 1 220px; }
+.table tfoot th, .table tfoot td { padding: 14px; font-weight: 700; border-top: 2px solid var(--border); text-align: left; }
+.table tfoot th { background: none; color: var(--text); font-size: 16px; text-transform: none; letter-spacing: 0; border-bottom: 0; }
+.table tfoot td.t-num { text-align: right; }
 #billing-board > * + *, .subpanel > * + * { margin-top: 22px; }
 
 /* The tabs inside the Billing tab. The one in use is marked by its

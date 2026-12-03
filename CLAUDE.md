@@ -314,9 +314,19 @@ retries without asking. One debit covers everything an apartment has due,
 since Stripe's bank fee is capped per payment.
 
 **The site.** `renderBilling()` draws one of two views, never both. The
-board's view is the counters and, under them, four tabs: Apartments,
-Invoices, Repeating charges and Settings. Evan asked for the tabs on
-2026-12-01, because one long page was hard to manage. `setBillTab()` shows
+board's view is the counters and, under them, five tabs: Apartments,
+Invoices, Payments, Repeating charges and Settings. Evan asked for the tabs
+on 2026-12-01, because one long page was hard to manage. Invoices filters
+by status, apartment and year due, and searches the description, number,
+apartment and owners, all at once, in `renderInvoices()`. Payments, from
+`renderBoardPayments()` and asked for on 2026-12-02, is what each
+apartment has paid this year and in all, with a Total row, then every
+payment, filtered by apartment and year, with Download CSV. Totals count
+succeeded payments only and leave card fees out, since owners pay those
+to Stripe on top. A row of totals filters the payments to that apartment,
+and a payment opens its invoice. `fillBillFilters()` rebuilds the
+apartment and year selects from the data, keeping what was chosen.
+`downloadCsv()` builds both the board's and an owner's file. `setBillTab()` shows
 one panel, `BILL_TABS` names them, and the address carries the tab as
 `/billing/invoices`, with plain `/billing` for Apartments. They are a
 `tablist`: the arrow keys, Home and End move between them, and only the
@@ -324,7 +334,8 @@ tab in use is a Tab stop. They use `.subtab`, not `.tab`, which
 `showView()` owns. Put a new billing section on a tab of its own, not under
 another one. The owner's view is
 `renderMine()`, the signed in person's own apartment from `ME`: a summary
-from `mineSummary()`, then three tabs, Invoices, Payments and Account.
+from `mineSummary()`, then four tabs, Invoices, Payments, Yearly totals
+and Account.
 Evan asked for the tabs on 2026-12-02 and then dropped the Upcoming tab
 for the summary. The summary is a `dl` of four facts: the owners, one to
 a line so no name breaks in the middle, the apartment, the balance due,
@@ -346,9 +357,11 @@ survives it. Invoices and Payments are sortable tables. An invoice opens `openMi
 with its payments, the pay buttons while it is open, and Print.
 `printDialog()` marks the dialog `print-target` and the body
 `print-dialog`, and the print stylesheet hides everything else until
-`afterprint`. Payments has totals by year, of succeeded payments only, and
-Download CSV, built in the browser by `downloadPaymentsCsv()`. Account is
-autopay, the owners from `ME.unit.owners` and the billing contact from
+`afterprint`. Payments has Download CSV, built in the browser by
+`downloadPaymentsCsv()`. Yearly totals, from `mineTotals()`, is what
+reached the building each year and the card fees, of succeeded payments
+only, on its own tab by Evan's choice. Account is autopay, its box centred
+on Autopay and the bank's name, the owners from `ME.unit.owners` and the billing contact from
 `ME.contact`, the banking holder, which `/me` sends because an owner
 cannot read the People tab, each with email and phone. Your details
 changes the signed in person's own name and phone through `/profile`,
