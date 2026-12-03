@@ -191,6 +191,8 @@ The interface is built to be easy to read and easy to hit:
 * Base text is 16px and no interface text falls below 14px.
 * Every text and background pairing meets WCAG AA contrast, including the
   colored status labels.
+* Hovering a tab or a sortable heading turns it a clear blue with dark
+  blue text, so the pointer's target is obvious.
 * Buttons, inputs and links are at least 44px tall, apart from the small
   Done button in the responsibilities table.
 * Status is always written in words, never signalled by color alone. The

@@ -628,6 +628,10 @@ vacant roles too.
 
 ## Colour
 
+Hovered tabs, Billing's tabs, the owner's tabs and sortable headings all
+use `--hover` with `--primary-dark` text, which Evan asked to be more
+obvious than the near white it was. Use it for any new hover state.
+
 Every tab uses the dashboard's palette. A `tone-amber`, `tone-blue`,
 `tone-purple`, `tone-green` or `tone-slate` class sets `--tone`,
 `--tone-soft` and `--tone-line`, and `.group-heading`, `.info-card`,

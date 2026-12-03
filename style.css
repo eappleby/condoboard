@@ -20,6 +20,7 @@
   --primary: #1d4ed8;     /* 6.3:1 on white  */
   --primary-dark: #16389f;
   --primary-soft: #e8eefc;
+  --hover: #d9e4fa;       /* hovered tabs and headings; primary-dark on it is 8:1 */
 
   --red: #b3261e;
   --red-soft: #fdeceb;
@@ -100,7 +101,7 @@ body {
   font-weight: 600;
   white-space: nowrap;
 }
-.tab:hover { background: var(--surface-alt); color: var(--text); }
+.tab:hover { background: var(--hover); color: var(--primary-dark); }
 .tab.active { background: var(--primary-soft); color: var(--primary-dark); border-color: var(--primary); }
 .signout {
   display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; flex: 0 0 auto;
@@ -364,7 +365,7 @@ textarea.input { min-height: 80px; }
   padding: 14px; border: 0; background: none; cursor: pointer; text-align: left;
   font: inherit; color: inherit; text-transform: inherit; letter-spacing: inherit;
 }
-.table th[data-sort] button:hover { background: #d9e4fa; }
+.table th[data-sort] button:hover { background: var(--hover); }
 /* In a number column the arrow goes left of the label, so the label lines up with the figures. */
 .table th.t-num[data-sort] button { flex-direction: row-reverse; justify-content: flex-start; }
 .table th[data-sort] button::after {
@@ -611,7 +612,7 @@ body:not(.is-manager) .manager-only { display: none !important; }
   border: 0; border-bottom: 4px solid transparent; border-radius: 8px 8px 0 0; background: none;
   font-size: 16px; font-family: inherit; font-weight: 600; color: var(--text-soft);
 }
-.subtab:hover { background: var(--surface-alt); color: var(--text); }
+.subtab:hover { background: var(--hover); color: var(--primary-dark); }
 .subtab[aria-selected="true"] { color: var(--primary-dark); border-bottom-color: var(--primary); font-weight: 700; }
 
 .bill-panel {
