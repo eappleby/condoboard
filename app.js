@@ -2187,6 +2187,7 @@
   }
   const INVOICE_LABEL = { open: "Due", pastdue: "Past due", processing: "Processing", paid: "Paid", void: "Void" };
   const INVOICE_BADGE = { open: "open", pastdue: "high", processing: "cat", paid: "done", void: "canceled" };
+  const INVOICE_RANK = { pastdue: 0, open: 1, processing: 2, paid: 3, void: 4 };
   function invoiceBadge(i) {
     const st = invoiceState(i);
     return '<span class="badge badge-' + INVOICE_BADGE[st] + '">' + INVOICE_LABEL[st] + "</span>";
@@ -2254,9 +2255,33 @@
       role: as === "owner" ? "owner" : "board", manager: as !== "owner" && as !== "board",
       name: S.members[0].name, email: S.members[0].email, member_id: S.members[0].id,
       enabled: !!S.billing.enabled, card: { enabled: !!S.billing.cards_enabled, percent: 2.9, fixed_cents: 30 },
-      unit: { id: u.id, name: u.name, apartment: u.apartment, autopay: !!(u.autopay && u.pm_id), bank: u.pm_id ? u.pm_label : null },
+      unit: { id: u.id, name: u.name, apartment: u.apartment, autopay: !!(u.autopay && u.pm_id), bank: u.pm_id ? u.pm_label : null,
+        owners: peopleOfUnit(u.id).map((m) => ({ name: m.name, email: m.email || null })).sort((a, b) => a.name.localeCompare(b.name)) },
       invoices, payments: S.payments.filter((p) => p.unit_id === u.id),
+      upcoming: demoUpcoming(u), contact: managerMember() && { name: managerMember().name, email: managerMember().email || null },
     };
+  }
+  // A rough copy of upcomingCharges() in the billing function, for demo
+  // mode only. The function's own answer is what the real site shows.
+  function demoUpcoming(u) {
+    const out = [];
+    S.plans.filter((p) => p.active !== false).forEach((p) => {
+      const a = S.planAmounts.find((x) => x.plan_id === p.id && x.unit_id === u.id);
+      if (!a) return;
+      for (let k = 0, found = 0; k < 600 && found < 3; k++) {
+        const due = k ? advanceDate(p.first_due, p.frequency, k) : p.first_due;
+        if (!due || (p.ends_on && due > p.ends_on)) break;
+        if (due < todayStr() || S.invoices.some((i) => i.unit_id === u.id && i.plan_id === p.id && (i.period || i.due_date) === due)) continue;
+        let cents = a.amount_cents;
+        for (let n = p.next_increase_on; p.increase_percent != null && n && n <= due; n = advanceDate(n, "annual", 1)) {
+          cents = Math.round(cents * (1 + Number(p.increase_percent) / 100));
+        }
+        out.push({ plan_id: p.id, due_date: due, amount_cents: cents, description: p.name + ", " +
+          new Date(due + "T00:00:00").toLocaleDateString("en-US", { month: "long", year: "numeric" }) });
+        found++;
+      }
+    });
+    return out.sort((x, y) => x.due_date.localeCompare(y.due_date)).slice(0, 3);
   }
   function demoBilling(route, body) {
     const u = sortedUnits()[0];
@@ -2286,6 +2311,148 @@
   }
 
   // ---------------- my apartment ----------------
+  // What an owner sees, and what a board member sees in the owner's view.
+  // The apartment and its balance stay on top, and the rest is on four
+  // tabs. The address carries the tab, as "#mine/payments", so a reload
+  // stays put, and plain "#mine", which the emails link to, is Upcoming.
+  const MINE_TABS = ["upcoming", "invoices", "payments", "account"];
+  const MINE_TAB_LABEL = { upcoming: "Upcoming", invoices: "Invoices", payments: "Payments", account: "Account" };
+  let mineTab = "upcoming";
+  const mineInvoiceSort = { key: null, dir: 1 };
+  const minePaymentSort = { key: null, dir: 1 };
+  const PAY_METHOD = { bank: "Bank", card: "Card", manual: "Recorded by the board" };
+
+  function setMineTab(name, focus) {
+    mineTab = MINE_TABS.includes(name) ? name : "upcoming";
+    MINE_TABS.forEach((t) => {
+      const tab = $("mine-tab-" + t);
+      if (!tab) return;
+      const on = t === mineTab;
+      tab.setAttribute("aria-selected", String(on));
+      // Only the tab in use is a Tab stop. The arrow keys reach the others.
+      tab.tabIndex = on ? 0 : -1;
+      $("mine-panel-" + t).hidden = !on;
+    });
+    if (focus && $("mine-tab-" + mineTab)) $("mine-tab-" + mineTab).focus();
+    if (currentView === "billing" && ownerView()) showView("billing");
+  }
+  function paidOn(p) { return ymd(new Date(p.settled_at || p.created_at)); }
+  function myInvoice(id) { return ME.invoices.find((i) => i.id === id); }
+  function payButtons(i) {
+    if (i.status === "processing") return invoiceBadge(i);
+    if (i.status !== "open") return "";
+    return '<button type="button" class="btn btn-primary" data-bill="bank" data-inv="' + i.id + '">Pay by bank</button>' +
+      (cardRates().enabled ? '<button type="button" class="btn" data-bill="card" data-inv="' + i.id + '">Pay by card, ' +
+        esc(fmtCents(cardTotal(i.amount_cents))) + "</button>" : "");
+  }
+  function sortHead(sort, key, label, cls) {
+    return '<th scope="col"' + (cls ? ' class="' + cls + '"' : "") + ' data-sort="' + key + '" aria-sort="' +
+      (sort.key === key ? (sort.dir > 0 ? "ascending" : "descending") : "none") + '"><button type="button">' + label + "</button></th>";
+  }
+
+  function mineUpcoming(u) {
+    const unpaid = ME.invoices.filter((i) => i.status === "open" || i.status === "processing")
+      .sort((a, b) => a.due_date.localeCompare(b.due_date));
+    const auto = (due) => (u.autopay && due >= todayStr() ? ", by autopay" : "");
+    const row = (i) => {
+      const late = invoiceState(i) === "pastdue";
+      return '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(i.description) + "</div>" +
+        '<div class="bill-when' + (late ? " is-late" : "") + '">Invoice ' + esc(i.number) + ", " +
+        (late ? "past due since " : "due ") + esc(fmtDate(i.due_date)) + (i.status === "open" ? auto(i.due_date) : "") + "</div></div>" +
+        '<div class="bill-amt">' + esc(fmtCents(i.amount_cents)) + "</div>" +
+        '<div class="bill-actions">' + payButtons(i) + "</div></li>";
+    };
+    const next = (ME.upcoming || []).map((c) =>
+      '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(c.description) + "</div>" +
+      '<div class="bill-when">Due ' + esc(fmtDate(c.due_date)) + auto(c.due_date) + "</div></div>" +
+      '<div class="bill-amt">' + esc(fmtCents(c.amount_cents)) + "</div></li>");
+    return (unpaid.length ? '<h3 class="bill-sub">Unpaid</h3><ul class="bill-list">' + unpaid.map(row).join("") + "</ul>" : "") +
+      (next.length ? '<h3 class="bill-sub">Scheduled</h3><ul class="bill-list">' + next.join("") + "</ul>" : "") +
+      (unpaid.length || next.length ? "" : '<p class="empty-note">Nothing due or scheduled.</p>') +
+      (u.bank ? "" : '<div class="bill-auto"><button type="button" class="btn btn-primary" data-bill="setup">Set up autopay</button></div>');
+  }
+
+  function mineInvoices() {
+    const rows = ME.invoices.slice().sort((a, b) => b.due_date.localeCompare(a.due_date) || b.number - a.number);
+    if (!rows.length) return '<p class="empty-note">No invoices yet.</p>';
+    sortRows(rows, mineInvoiceSort, {
+      number: (i) => Number(i.number), due: (i) => i.due_date, amount: (i) => i.amount_cents,
+      status: (i) => INVOICE_RANK[invoiceState(i)],
+    });
+    const s = mineInvoiceSort;
+    return '<div class="table-wrap"><table class="table table-mine" id="mine-invoice-table" data-sort-table="mine-invoices"><thead><tr>' +
+      sortHead(s, "number", "Invoice") + sortHead(s, "due", "Due") + sortHead(s, "amount", "Amount", "t-num") + sortHead(s, "status", "Status") +
+      "</tr></thead><tbody>" + rows.map((i) => {
+        const late = invoiceState(i) === "pastdue";
+        return '<tr class="' + (late ? "row-overdue" : "row-plain") + '" data-mine-invoice="' + i.id + '">' +
+          '<td><button type="button" class="row-open" data-mine-invoice="' + i.id + '">' + esc(i.description) + "</button>" +
+            '<div class="t-desc">Invoice ' + esc(i.number) + "</div></td>" +
+          '<td class="t-date' + (late ? " due-overdue" : "") + '">' + (late ? '<span class="visually-hidden">Past due </span>' : "") +
+            esc(fmtDate(i.due_date)) + "</td>" +
+          '<td class="t-num">' + esc(fmtCents(i.amount_cents)) + "</td>" +
+          "<td>" + invoiceBadge(i) + "</td></tr>";
+      }).join("") + "</tbody></table></div>";
+  }
+
+  function minePayments() {
+    const rows = ME.payments.slice().sort((a, b) => String(b.settled_at || b.created_at).localeCompare(String(a.settled_at || a.created_at)));
+    if (!rows.length) return '<p class="empty-note">No payments yet.</p>';
+    // Totals by year, for taxes and the owner's own books. Only money that
+    // reached the building counts, so processing, failed and refunded
+    // payments are left out.
+    const years = {};
+    rows.filter((p) => p.status === "succeeded").forEach((p) => {
+      const y = paidOn(p).slice(0, 4);
+      years[y] = years[y] || { paid: 0, fees: 0 };
+      years[y].paid += p.amount_cents;
+      years[y].fees += p.fee_cents || 0;
+    });
+    const anyFees = rows.some((p) => p.fee_cents);
+    const yearRows = Object.keys(years).sort().reverse().map((y) => "<tr><td>" + y + '</td><td class="t-num">' +
+      esc(fmtCents(years[y].paid)) + "</td>" + (anyFees ? '<td class="t-num">' + esc(fmtCents(years[y].fees)) + "</td>" : "") + "</tr>");
+    sortRows(rows, minePaymentSort, {
+      date: (p) => paidOn(p), what: (p) => { const i = myInvoice(p.invoice_id); return i ? Number(i.number) : null; },
+      method: (p) => PAY_METHOD[p.method], amount: (p) => p.amount_cents, fee: (p) => p.fee_cents || null,
+      status: (p) => PAYMENT_LABEL[p.status],
+    });
+    const s = minePaymentSort;
+    return (yearRows.length ? '<div class="table-wrap year-wrap"><table class="table table-years"><thead><tr><th scope="col">Year</th>' +
+        '<th scope="col" class="t-num">Paid</th>' + (anyFees ? '<th scope="col" class="t-num">Card fees</th>' : "") +
+        "</tr></thead><tbody>" + yearRows.join("") + "</tbody></table></div>" : "") +
+      '<div class="toolbar"><button type="button" class="btn toolbar-end" data-bill="csv">Download CSV</button></div>' +
+      '<div class="table-wrap"><table class="table table-mine" id="mine-payment-table" data-sort-table="mine-payments"><thead><tr>' +
+      sortHead(s, "date", "Date") + sortHead(s, "what", "For") + sortHead(s, "method", "Method") +
+      sortHead(s, "amount", "Amount", "t-num") + (anyFees ? sortHead(s, "fee", "Card fee", "t-num") : "") + sortHead(s, "status", "Status") +
+      "</tr></thead><tbody>" + rows.map((p) => {
+        const i = myInvoice(p.invoice_id);
+        const bad = p.status === "failed" || p.status === "disputed";
+        return '<tr class="' + (bad ? "row-overdue" : "row-plain") + '">' +
+          '<td class="t-date">' + esc(fmtDate(paidOn(p))) + "</td>" +
+          "<td>" + (i ? '<button type="button" class="row-open" data-mine-invoice="' + i.id + '">' + esc(i.description) + "</button>" +
+            '<div class="t-desc">Invoice ' + esc(i.number) + "</div>" : "") + "</td>" +
+          "<td>" + esc(PAY_METHOD[p.method] || "") + (p.note ? '<div class="t-desc">' + esc(p.note) + "</div>" : "") + "</td>" +
+          '<td class="t-num">' + esc(fmtCents(p.amount_cents)) + "</td>" +
+          (anyFees ? '<td class="t-num">' + (p.fee_cents ? esc(fmtCents(p.fee_cents)) : "") + "</td>" : "") +
+          "<td>" + esc(PAYMENT_LABEL[p.status] || p.status) + (p.failure ? '<div class="t-desc">' + esc(p.failure) + "</div>" : "") + "</td></tr>";
+      }).join("") + "</tbody></table></div>";
+  }
+
+  function mineAccount(u) {
+    const owners = u.owners || [];
+    const mail = (p) => p.email ? '<a href="mailto:' + esc(p.email) + '">' + esc(p.email) + "</a>" : '<span class="muted">No email</span>';
+    return '<section class="bill-panel tone-blue"><h3 class="bill-sub bill-sub-first">Autopay</h3>' +
+      '<div class="bill-auto">' + (u.bank
+        ? '<label class="switch-row"><input type="checkbox" id="bill-autopay"' + (u.autopay ? " checked" : "") + ">" +
+          "<span><b>Autopay</b><br><span class=\"muted\">" + esc(u.bank) + ", on each due date</span></span></label>" +
+          '<button type="button" class="btn" data-bill="forget">Remove bank</button>'
+        : '<button type="button" class="btn btn-primary" data-bill="setup">Set up autopay</button>') + "</div>" +
+      (owners.length ? '<h3 class="bill-sub">Owners</h3><ul class="bill-list">' + owners.map((p) =>
+        '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(p.name) + "</div><div class=\"contact-line\">" + mail(p) + "</div></div></li>").join("") + "</ul>" : "") +
+      (ME.contact ? '<h3 class="bill-sub">Billing contact</h3><ul class="bill-list"><li class="bill-row"><div class="bill-what">' +
+        '<div class="t-title">' + esc(ME.contact.name) + "</div><div class=\"contact-line\">" + mail(ME.contact) + "</div></div></li></ul>" : "") +
+      "</section>";
+  }
+
   function renderMine() {
     const el = $("billing-mine");
     const u = ME && ME.unit;
@@ -2293,49 +2460,79 @@
       el.innerHTML = ownerMode() ? '<p class="empty-note">This login is not tied to an apartment yet.</p>' : "";
       return;
     }
-    const byDue = (a, b) => a.due_date.localeCompare(b.due_date);
-    const unpaid = ME.invoices.filter((i) => i.status === "open" || i.status === "processing").sort(byDue);
-    const paid = ME.invoices.filter((i) => i.status === "paid").sort((a, b) => b.due_date.localeCompare(a.due_date)).slice(0, 12);
-    const owed = unpaid.filter((i) => i.status === "open");
+    const owed = ME.invoices.filter((i) => i.status === "open");
     const total = owed.reduce((n, i) => n + i.amount_cents, 0);
     const late = owed.some((i) => invoiceState(i) === "pastdue");
-    const cards = cardRates().enabled;
     const label = unitLabel(u);
-
-    const row = (i) => {
-      const st = invoiceState(i);
-      const actions = i.status === "processing"
-        ? invoiceBadge(i)
-        : '<button type="button" class="btn btn-primary" data-bill="bank" data-inv="' + i.id + '">Pay by bank</button>' +
-          (cards ? '<button type="button" class="btn" data-bill="card" data-inv="' + i.id + '">Pay by card, ' +
-            esc(fmtCents(cardTotal(i.amount_cents))) + "</button>" : "");
-      return '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(i.description) + "</div>" +
-        '<div class="bill-when' + (st === "pastdue" ? " is-late" : "") + '">Invoice ' + esc(i.number) + ", " +
-        (st === "pastdue" ? "past due since " : "due ") + esc(fmtDate(i.due_date)) + "</div></div>" +
-        '<div class="bill-amt">' + esc(fmtCents(i.amount_cents)) + "</div>" +
-        '<div class="bill-actions">' + actions + "</div></li>";
-    };
-    const paidRow = (i) => {
-      const p = ME.payments.find((x) => x.invoice_id === i.id && x.status === "succeeded");
-      return '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(i.description) + "</div>" +
-        '<div class="bill-when">Invoice ' + esc(i.number) + ", paid " + esc(fmtDate(i.paid_on || i.due_date)) +
-        (p ? ", " + METHOD_LABEL[p.method] : "") + "</div></div>" +
-        '<div class="bill-amt">' + esc(fmtCents(i.amount_cents)) + "</div></li>";
-    };
-
-    el.innerHTML = '<section class="bill-panel tone-blue" aria-label="' + esc(label) + '">' +
+    const panels = { upcoming: mineUpcoming(u), invoices: mineInvoices(), payments: minePayments(), account: mineAccount(u) };
+    el.innerHTML = '<section class="bill-panel bill-top tone-blue" aria-label="' + esc(label) + '">' +
       '<div class="bill-head"><div><h2>' + esc(label) + "</h2>" +
         (label !== u.name ? '<div class="sub">' + esc(u.name) + "</div>" : "") + "</div>" +
         '<div class="bill-balance' + (late ? " is-late" : "") + '"><div class="num">' + esc(fmtCents(total)) + "</div>" +
-        '<div class="lbl">' + (late ? "Past due" : total ? "Due" : "Nothing due") + "</div></div></div>" +
-      (unpaid.length ? '<ul class="bill-list">' + unpaid.map(row).join("") + "</ul>" : "") +
-      '<div class="bill-auto">' + (u.bank
-        ? '<label class="switch-row"><input type="checkbox" id="bill-autopay"' + (u.autopay ? " checked" : "") + ">" +
-          "<span><b>Autopay</b><br><span class=\"muted\">" + esc(u.bank) + ", on each due date</span></span></label>" +
-          '<button type="button" class="btn" data-bill="forget">Remove bank</button>'
-        : '<button type="button" class="btn btn-primary" data-bill="setup">Set up autopay</button>') + "</div>" +
-      (paid.length ? '<h3 class="bill-sub">Paid</h3><ul class="bill-list">' + paid.map(paidRow).join("") + "</ul>" : "") +
-      "</section>";
+        '<div class="lbl">' + (late ? "Past due" : total ? "Due" : "Nothing due") + "</div></div></div></section>" +
+      '<div class="subtabs" id="mine-tabs" role="tablist" aria-label="' + esc(label) + '">' + MINE_TABS.map((t) =>
+        '<button type="button" class="subtab" role="tab" id="mine-tab-' + t + '" data-mine-tab="' + t + '" aria-controls="mine-panel-' + t +
+        '">' + MINE_TAB_LABEL[t] + "</button>").join("") + "</div>" +
+      MINE_TABS.map((t) => '<div class="subpanel mine-panel" id="mine-panel-' + t + '" role="tabpanel" aria-labelledby="mine-tab-' + t + '"' +
+        ">" +
+        (t === "upcoming" ? '<section class="bill-panel tone-blue">' + panels[t] + "</section>" : panels[t]) + "</div>").join("");
+    setMineTab(mineTab);
+  }
+
+  // One invoice, for the owner: what it was for, its dates and payments,
+  // the pay buttons while it is open, and Print, which prints only the
+  // dialog, as a receipt or for the owner's records.
+  function openMineInvoice(i) {
+    const u = ME.unit;
+    const pays = ME.payments.filter((p) => p.invoice_id === i.id);
+    const row = (k, v) => "<div><dt>" + k + "</dt><dd>" + v + "</dd></div>";
+    $("mine-invoice-title").textContent = "Invoice " + i.number;
+    $("mine-invoice-body").innerHTML =
+      '<div class="print-only receipt-brand"><img src="logo.svg" width="40" height="40" alt=""> 372 12th</div>' +
+      '<dl class="receipt">' + row("For", esc(i.description)) + row("Apartment", esc(unitLabel(u) + (unitLabel(u) !== u.name ? ", " + u.name : ""))) +
+        (i.issued_on ? row("Issued", esc(fmtDate(i.issued_on))) : "") + row("Due", esc(fmtDate(i.due_date))) +
+        row("Amount", "<b>" + esc(fmtCents(i.amount_cents)) + "</b>") +
+        row("Status", invoiceBadge(i) + (i.status === "paid" && i.paid_on ? " " + esc(fmtDate(i.paid_on)) : "")) + "</dl>" +
+      (pays.length ? '<h3 class="bill-sub">Payments</h3><ul class="bill-list">' + pays.map((p) =>
+        '<li class="bill-row"><div class="bill-what"><div class="t-title">' + esc(PAYMENT_LABEL[p.status]) + ", " + METHOD_LABEL[p.method] + "</div>" +
+        '<div class="bill-when' + (p.status === "failed" || p.status === "disputed" ? " is-late" : "") + '">' + esc(fmtDate(paidOn(p))) +
+        (p.fee_cents ? ", card fee " + esc(fmtCents(p.fee_cents)) + ", " + esc(fmtCents(p.amount_cents + p.fee_cents)) + " charged" : "") +
+        (p.note ? ", " + esc(p.note) : "") + (p.failure ? ". " + esc(p.failure) : "") + "</div></div>" +
+        '<div class="bill-amt">' + esc(fmtCents(p.amount_cents)) + "</div></li>").join("") + "</ul>" : "") +
+      '<div class="modal-actions">' + (i.status === "open" ? '<div class="bill-actions">' + payButtons(i) + "</div>" : "") +
+        '<span class="spacer"></span><button type="button" class="btn" data-print="mine-invoice-modal">Print</button></div>';
+    openModal("mine-invoice-modal");
+    $("mine-invoice-modal").querySelector(".btn-close").focus();
+  }
+
+  // Printing a dialog hides the rest of the page for the length of the print.
+  function printDialog(id) {
+    $(id).classList.add("print-target");
+    document.body.classList.add("print-dialog");
+    window.print();
+  }
+  window.addEventListener("afterprint", () => {
+    document.body.classList.remove("print-dialog");
+    document.querySelectorAll(".print-target").forEach((x) => x.classList.remove("print-target"));
+  });
+
+  // The payments as a spreadsheet file, for the owner's own books.
+  function downloadPaymentsCsv() {
+    const q = (v) => '"' + String(v == null ? "" : v).replace(/"/g, '""') + '"';
+    const dollars = (c) => (c ? (c / 100).toFixed(2) : "0.00");
+    const lines = [["Date", "Invoice", "For", "Method", "Amount", "Card fee", "Charged", "Status", "Note"].map(q).join(",")];
+    ME.payments.slice().sort((a, b) => paidOn(a).localeCompare(paidOn(b))).forEach((p) => {
+      const i = myInvoice(p.invoice_id);
+      lines.push([paidOn(p), i ? i.number : "", i ? i.description : "", PAY_METHOD[p.method] || p.method, dollars(p.amount_cents),
+        dollars(p.fee_cents), dollars(p.amount_cents + (p.fee_cents || 0)), PAYMENT_LABEL[p.status] || p.status, p.note || p.failure || ""].map(q).join(","));
+    });
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([lines.join("\r\n") + "\r\n"], { type: "text/csv" }));
+    a.download = "372-12th-" + unitLabel(ME.unit).toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-payments.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   }
 
   // Stripe's pages collect the bank or card, then send the person back here.
@@ -2344,11 +2541,23 @@
     if (r.url) { location.href = r.url; return true; }
     return false;
   }
-  $("billing-mine").addEventListener("click", async (e) => {
+  async function billAction(e) {
+    const tabBtn = e.target.closest("[data-mine-tab]");
+    if (tabBtn) { setMineTab(tabBtn.dataset.mineTab); return; }
+    const pr = e.target.closest("[data-print]");
+    if (pr) { printDialog(pr.dataset.print); return; }
+    const open = e.target.closest("[data-mine-invoice]");
+    if (open && !e.target.closest("[data-bill]")) {
+      const inv = myInvoice(open.dataset.mineInvoice);
+      if (inv) openMineInvoice(inv);
+      return;
+    }
     const b = e.target.closest("[data-bill]");
     if (!b || !ME || !ME.unit) return;
     const what = b.dataset.bill;
-    const inv = ME.invoices.find((i) => i.id === b.dataset.inv);
+    if (what === "csv") { downloadPaymentsCsv(); return; }
+    const inv = myInvoice(b.dataset.inv);
+    if (!$("mine-invoice-modal").hidden) closeModal("mine-invoice-modal");
     b.disabled = true;
     try {
       if (what === "setup") {
@@ -2369,7 +2578,17 @@
       }
     } catch (err) { billFail(err); }
     b.disabled = false;
+  }
+  $("billing-mine").addEventListener("click", billAction);
+  $("mine-invoice-body").addEventListener("click", billAction);
+  $("billing-mine").addEventListener("keydown", (e) => {
+    if (!e.target.closest("#mine-tabs") || !["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const at = MINE_TABS.indexOf(mineTab), n = MINE_TABS.length;
+    setMineTab(MINE_TABS[e.key === "Home" ? 0 : e.key === "End" ? n - 1
+      : (at + (e.key === "ArrowRight" ? 1 : -1) + n) % n], true);
   });
+  onSortClick($("billing-mine"), (table) => (table.id === "mine-invoice-table" ? mineInvoiceSort : minePaymentSort), renderMine);
   $("billing-mine").addEventListener("change", async (e) => {
     if (e.target.id !== "bill-autopay") return;
     try {
@@ -2390,8 +2609,11 @@
   }
   async function finishReturn(back) {
     if (!back) return;
-    // Only an owner's own actions go to Stripe, so that is the view to land on.
+    // Only an owner's own actions go to Stripe, so that is the view to land
+    // on: Account after linking a bank, where autopay shows, else Upcoming.
+    mineTab = back.kind === "linked" ? "account" : "upcoming";
     if (canSwitch()) setOwnerView(true); else showView("billing");
+    setMineTab(mineTab);
     try {
       const r = await billingCall("confirm", { session: back.session });
       await refreshBilling();
@@ -2479,7 +2701,6 @@
   }
 
   const invoiceSort = { key: null, dir: 1 };
-  const INVOICE_RANK = { pastdue: 0, open: 1, processing: 2, paid: 3, void: 4 };
   function renderInvoices() {
     const f = $("invoice-filter").value;
     let rows = S.invoices.filter((i) =>
@@ -3050,7 +3271,8 @@
     VIEWS.forEach((v) => { $("view-" + v).hidden = v !== name; });
     // Keep the address in step so a tab can be linked to and reloaded.
     // The People tab is still "board" inside, its name before 2026-12-02.
-    const tag = name === "board" ? "people" : name !== "billing" ? name : ownerView() ? "mine"
+    const tag = name === "board" ? "people" : name !== "billing" ? name
+      : ownerView() ? (mineTab === "upcoming" ? "mine" : "mine/" + mineTab)
       : billTab === "units" ? "billing" : "billing/" + billTab;
     try { history.replaceState(null, "", "#" + tag); } catch (e) { /* file:// in some browsers */ }
   }
@@ -3074,7 +3296,12 @@
     if (kind === "people") kind = "board";
     // "#mine" is a person's own apartment: the owner's view for a board
     // member who has one, and the only page there is for an owner.
-    if (kind === "mine") { if (canSwitch()) setOwnerView(true); else showView("billing"); return; }
+    if (kind === "mine") {
+      mineTab = MINE_TABS.includes(id) ? id : "upcoming";
+      if (canSwitch()) setOwnerView(true); else showView("billing");
+      setMineTab(mineTab);
+      return;
+    }
     if (viewAs === "owner") { viewAs = "board"; renderBilling(); }
     if (kind === "billing" && id) setBillTab(id);
     if (VIEWS.includes(kind)) { showView(kind); return; }

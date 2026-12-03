@@ -83,9 +83,17 @@ sample data and nothing is saved.
   an optional yearly increase. One time invoices are added by hand. New
   due dates start on the 1st of next month. An apartment's owners and
   number are the people tied to it on the People tab, so editing someone
-  there updates billing and its emails. An owner links a bank account once for autopay, or pays an invoice
-  by bank or by card. Any board member can see all of it. Only the person
+  there updates billing and its emails. Any board member can see all of it. Only the person
   who holds the banking responsibility can change it. See Billing below.
+* **An owner's page.** The apartment and its balance on top, then four
+  tabs. Upcoming lists unpaid invoices with Pay by bank and Pay by card,
+  and the next three charges a repeating charge will bill, before their
+  invoices exist. Invoices lists every invoice, and each opens with its
+  dates and payments and a Print button for the owner's records. Payments
+  lists every payment, totals what reached the building and the card fees
+  for each year, and downloads as a CSV file. Account links a bank for
+  autopay or removes it, and lists the apartment's owners and the billing
+  contact, who is the banking holder.
 * **Account menu.** The picture at the right of the top bar, from Gravatar
   or else the person's initials. A board member who owns an apartment
   switches there between Board member and Apartment owner, and the second

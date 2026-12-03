@@ -313,7 +313,29 @@ one panel, `BILL_TABS` names them, and the address carries the tab as
 tab in use is a Tab stop. They use `.subtab`, not `.tab`, which
 `showView()` owns. Put a new billing section on a tab of its own, not under
 another one. The owner's view is
-`renderMine()`, the signed in person's own apartment from `ME`. An owner
+`renderMine()`, the signed in person's own apartment from `ME`: a header
+with the apartment and balance, then four tabs, Upcoming, Invoices,
+Payments and Account, which Evan asked for on 2026-12-02. They work like
+the board's: `MINE_TABS`, `setMineTab()`, a `tablist` with arrow keys, and
+the address `#mine/<tab>`, with plain `#mine` for Upcoming, since the
+emails link there. `renderMine()` rebuilds them all on each render and
+`mineTab` survives it. Upcoming is the unpaid invoices with their pay
+buttons, then `ME.upcoming`, from `upcomingCharges()` in the billing
+function: the next three cycles of the active repeating charges with an
+amount for the apartment, skipping any period already invoiced, voided
+included, with the yearly increase applied by `amountDue()`. Demo mode
+gets a rough copy from `demoUpcoming()`. Invoices and Payments are
+sortable tables. An invoice opens `openMineInvoice()`, a read only dialog
+with its payments, the pay buttons while it is open, and Print.
+`printDialog()` marks the dialog `print-target` and the body
+`print-dialog`, and the print stylesheet hides everything else until
+`afterprint`. Payments has totals by year, of succeeded payments only, and
+Download CSV, built in the browser by `downloadPaymentsCsv()`. Account is
+autopay, the owners from `ME.unit.owners` and the billing contact from
+`ME.contact`, the banking holder, which `/me` sends because an owner
+cannot read the People tab. `billAction()` handles every button on the
+page and in the invoice dialog. Coming back from Stripe, `finishReturn()` opens Account
+after a bank was linked, so autopay shows, and Upcoming after a payment. An owner
 who is not on the board only ever gets the second. A board member tied to
 an apartment gets Board member and Apartment owner in the account menu,
 where Evan asked for the switch to live: `setOwnerView()` flips `viewAs`,
@@ -767,7 +789,9 @@ address, add, edit, void and record a payment on an
 invoice, a repeating charge and its amounts, who can sign in for an
 apartment and adding a person there, the settings confirmations, the
 account menu by mouse and by keyboard, its switch to the owner's view and
-back, `#mine`, pay by bank and by card, autopay on and off), document
+back, `#mine`, pay by bank and by card, autopay on and off, the owner's
+four tabs by mouse, keyboard and address, the invoice dialog, sorting,
+the CSV download, owners and billing contact), document
 reorder and rename round trips,
 schedule editing including ranges, people, the Emails box, the day chips,
 the validation messages, drag reorder and the x, and the mobile viewport.

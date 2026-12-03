@@ -181,6 +181,34 @@ export function nextDueDate(plan: Plan, today: string): string | null {
   return null;
 }
 
+export type Upcoming = { plan_id: string; description: string; due_date: string; issue_on: string; amount_cents: number };
+
+/**
+ * What the repeating charges will bill one apartment next, before the
+ * invoices exist, for the owner's page: the soonest `count` cycles across
+ * the active plans with an amount for it, skipping any period already
+ * invoiced, voided ones included, since a period is only ever invoiced once.
+ */
+export function upcomingCharges(plans: Plan[], amounts: any[], invoices: Invoice[], unitId: string, today: string, count = 3): Upcoming[] {
+  const out: Upcoming[] = [];
+  for (const plan of plans) {
+    if (plan.active === false) continue;
+    const a = amounts.find((x) => x.plan_id === plan.id && x.unit_id === unitId);
+    if (!a || !a.amount_cents) continue;
+    const step = STEP[plan.frequency] || 1;
+    let found = 0;
+    for (let k = 0; k < 2400 && found < count; k++) {
+      const due = addMonths(plan.first_due, k * step);
+      if (plan.ends_on && due > plan.ends_on) break;
+      if (due < today || invoices.some((i) => i.plan_id === plan.id && i.period === due)) continue;
+      out.push({ plan_id: plan.id, description: `${plan.name}, ${monthYear(due)}`, due_date: due,
+        issue_on: addDays(due, -Number(plan.issue_days_before || 0)), amount_cents: amountDue(a.amount_cents, plan, due) });
+      found++;
+    }
+  }
+  return out.sort((x, y) => x.due_date.localeCompare(y.due_date)).slice(0, count);
+}
+
 // ---------------------------------------------------------------------------
 // The database, through PostgREST. Kept behind a small interface so the
 // tests can stand in for it.
@@ -643,13 +671,17 @@ export function createBilling(deps: Deps) {
   async function me(who: Who) {
     const s = await settings();
     const unit = who.unitId ? await unitById(who.unitId) : null;
-    const invoices = unit
-      ? (await db.select("billing_invoices", { eq: { unit_id: unit.id }, order: "due_date.desc" }))
-        .filter((i: Invoice) => i.status !== "void").slice(0, 60)
-      : [];
+    const all: Invoice[] = unit ? await db.select("billing_invoices", { eq: { unit_id: unit.id }, order: "due_date.desc" }) : [];
+    const invoices = all.filter((i) => i.status !== "void").slice(0, 120);
     const payments = unit
-      ? (await db.select("billing_payments", { eq: { unit_id: unit.id }, order: "created_at.desc" })).slice(0, 120)
+      ? (await db.select("billing_payments", { eq: { unit_id: unit.id }, order: "created_at.desc" })).slice(0, 240)
       : [];
+    const plans: Plan[] = unit ? await db.select("billing_plans", { eq: { active: true } }) : [];
+    const amounts = plans.length ? await db.select("billing_plan_amounts", { eq: { unit_id: unit!.id } }) : [];
+    // The apartment's people and the banking holder, since an owner cannot
+    // read the People tab.
+    const owners = unit ? await db.select("board_members", { eq: { billing_unit_id: unit.id }, order: "name.asc" }) : [];
+    const contact = unit ? await manager() : null;
     return {
       role: who.board ? "board" : "owner", manager: who.manager, name: who.name, email: who.email, member_id: who.memberId,
       enabled: !!s.enabled,
@@ -657,7 +689,10 @@ export function createBilling(deps: Deps) {
       unit: unit && {
         id: unit.id, name: unit.name, apartment: unit.apartment,
         autopay: onAutopay(unit), bank: unit.pm_id ? unit.pm_label || "Bank account" : null,
+        owners: owners.map((p: Person) => ({ name: p.name, email: p.email || null })),
       },
+      upcoming: unit ? upcomingCharges(plans, amounts, all, unit.id, today()) : [],
+      contact: contact && { name: contact.name, email: contact.email || null },
       invoices: invoices.map((i: Invoice) => ({
         id: i.id, number: i.number, description: i.description, amount_cents: i.amount_cents,
         issued_on: i.issued_on, due_date: i.due_date, status: i.status, paid_on: i.paid_on,

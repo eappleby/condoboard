@@ -641,6 +641,36 @@ body:not(.is-manager) .manager-only { display: none !important; }
 .bill-line { margin: 0; font-size: 17px; font-weight: 600; }
 .bill-line .muted { font-weight: 400; font-size: 15px; }
 
+/* The owner's page: the apartment on top, then its tabs. */
+#billing-mine > * + * { margin-top: 22px; }
+#billing-mine .subtabs { margin-top: 26px; }
+.bill-sub-first, .bill-panel > .bill-sub:first-child { margin-top: 0; }
+/* An invoice's title is a button for the keyboard, and the whole row
+   opens it for the mouse. It reads as the row's title, not a button. */
+.row-open {
+  border: 0; background: none; padding: 0; margin: 0; cursor: pointer; text-align: left;
+  font: inherit; font-weight: 700; color: var(--text);
+}
+.row-open:hover { text-decoration: underline; }
+#mine-payment-table tbody tr, .table-years tbody tr { cursor: default; }
+.table-years { min-width: 0; }
+.year-wrap { max-width: 460px; }
+.receipt { margin: 0; display: grid; gap: 10px; }
+.receipt > div { display: flex; gap: 16px; }
+.receipt dt { flex: 0 0 110px; color: var(--text-soft); }
+.receipt dd { margin: 0; }
+.receipt-brand { font-size: 22px; font-weight: 800; }
+.receipt-brand img { vertical-align: middle; margin-right: 8px; }
+.print-only { display: none; }
+@media print {
+  /* Print shows only the dialog that asked for it. */
+  body.print-dialog > *:not(.print-target) { display: none !important; }
+  body.print-dialog .print-target { position: static; display: block; background: none; padding: 0; overflow: visible; }
+  body.print-dialog .print-target .modal { box-shadow: none; max-width: none; }
+  body.print-dialog .print-target .modal-actions, body.print-dialog .print-target .btn-close { display: none !important; }
+  body.print-dialog .print-only { display: block; }
+}
+
 .links-fieldset .field-row { margin: 12px 0; }
 .owner-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .owner-row .checkbox-row { flex: 1 1 auto; min-width: 0; }

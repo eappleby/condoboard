@@ -49,6 +49,23 @@ test("due dates and month arithmetic", () => {
   assert.equal(B.money(5), "$0.05");
 });
 
+test("upcoming charges skip what is invoiced and carry the increase", () => {
+  const plans = [{ id: "p1", name: "Common charges", frequency: "monthly", first_due: "2027-01-10", issue_days_before: 10,
+    ends_on: null, increase_percent: "2.200", next_increase_on: "2027-02-01", active: true }];
+  const amounts = [{ plan_id: "p1", unit_id: "u1", amount_cents: 41570 }];
+  const up = B.upcomingCharges(plans, amounts, [], "u1", "2026-12-02");
+  assert.deepEqual(up.map((u) => [u.description, u.due_date, u.issue_on, u.amount_cents]), [
+    ["Common charges, January 2027", "2027-01-10", "2026-12-31", 41570],
+    ["Common charges, February 2027", "2027-02-10", "2027-01-31", 42485],
+    ["Common charges, March 2027", "2027-03-10", "2027-02-28", 42485],
+  ]);
+  const billed = [{ plan_id: "p1", period: "2027-01-10", status: "void" }];
+  assert.equal(B.upcomingCharges(plans, amounts, billed, "u1", "2026-12-02")[0].due_date, "2027-02-10");
+  assert.deepEqual(B.upcomingCharges(plans, amounts, [], "u2", "2026-12-02"), []);
+  assert.deepEqual(B.upcomingCharges([{ ...plans[0], active: false }], amounts, [], "u1", "2026-12-02"), []);
+  assert.equal(B.upcomingCharges([{ ...plans[0], ends_on: "2027-01-31" }], amounts, [], "u1", "2026-12-02").length, 1);
+});
+
 test("form fields and queries", () => {
   assert.deepEqual(B.form({ a: 1, b: { c: ["x", "y"], d: { e: "f g" } }, n: null }),
     ["a=1", "b%5Bc%5D%5B0%5D=x", "b%5Bc%5D%5B1%5D=y", "b%5Bd%5D%5Be%5D=f%20g"]);
@@ -402,7 +419,8 @@ test("linking a bank turns autopay on, a mandate ending turns it off", async () 
   const u = w.tables.billing_units[2];
   assert.deepEqual([u.pm_id, u.pm_label, u.pm_mandate, u.autopay], ["pm_new", "CHASE ending 4242", "mandate_1", true]);
   const mine = await w.b.me(ali);
-  assert.deepEqual(mine.unit, { id: "u3", name: "Ali Bahrampour", apartment: null, autopay: true, bank: "CHASE ending 4242" });
+  assert.deepEqual(mine.unit, { id: "u3", name: "Ali Bahrampour", apartment: null, autopay: true, bank: "CHASE ending 4242",
+    owners: [{ name: "Ali Bahrampour", email: "ali@example.com" }] });
   assert.equal(mine.role, "owner");
 
   assert.deepEqual(await w.b.setAutopay(ali, false), { autopay: false });
@@ -463,6 +481,9 @@ test("the handler checks who is asking", async () => {
   assert.equal(st, 200);
   assert.deepEqual([me.role, me.manager, me.invoices.length, me.card.percent], ["owner", false, 1, 2.9]);
   assert.deepEqual([me.name, me.email], ["Ali Bahrampour", "ali@example.com"]);
+  assert.deepEqual(me.unit.owners, [{ name: "Ali Bahrampour", email: "ali@example.com" }]);
+  assert.deepEqual(me.contact, { name: "Evan Appleby", email: "evan@example.com" });
+  assert.deepEqual(me.upcoming.map((u) => u.due_date), ["2027-01-10", "2027-02-10", "2027-03-10"]);
   assert.equal((await call("send", { email: "ali@example.com", body: { invoice: "i1" } }))[0], 403);
   assert.equal((await call("charge", { email: "mitch@example.com", body: { invoice: "i1" } }))[0], 403);
   assert.equal((await call("preview", { method: "GET", email: "ali@example.com" }))[0], 403);
