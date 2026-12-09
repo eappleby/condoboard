@@ -677,7 +677,14 @@ Send now is for the building in `x-smb-building`. `?mail=1` sends one of
 the site's own emails, the waitlist notice or the welcome to a new
 building, or an invitation, for the Pages Functions, which have no mail keys. It needs the
 service key. Secrets: `CLOUDMAILIN_USERNAME`,
-`CLOUDMAILIN_API_KEY`, `FROM_EMAIL`, `APP_URL`. Resend is gone.
+`CLOUDMAILIN_API_KEY`, `FROM_EMAIL`, `APP_URL`. Resend is gone. Since
+2026-12-09 the live project sends from `evan@selfmanagedbuilding.com`,
+through a CloudMailin account for selfmanagedbuilding.com, by Evan's
+choice, so replies to any building's email reach him. Its SMTP username
+and password are the API's username and key, and Supabase Auth sends the
+sign-in codes through the same account over SMTP. `DEFAULT_FROM` in both
+functions is still the old 372 address and only applies when
+`FROM_EMAIL` is unset.
 
 The cron in `reminders-cron.sql` runs hourly. `localParts()` turns the
 moment into the New York date, hour and weekday, and the builders receive

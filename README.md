@@ -332,8 +332,9 @@ another building. The anon key in `config.js` opens nothing at all.
      site adds a person to Supabase Auth itself the first time they ask for
      a code, and only when their email is on a building.
    * **Emails, SMTP Settings.** Turn on custom SMTP and enter the
-     CloudMailin SMTP host, port, username and password, with the sender
-     address the other emails use. Without this, Supabase only emails the
+     CloudMailin SMTP host (`smtp.cloudmta.net`), port 587, username and
+     password, with the sender address the other emails use and the
+     sender name Self-Managed Building. Without this, Supabase only emails the
      project's own team.
    * **Emails, Templates, Magic Link.** Set the subject to "Your sign-in
      code" and paste in `supabase/templates/sign-in-email.html`.
@@ -425,9 +426,10 @@ superadmin decides it on the Admin page, `/admin`, which only emails in
 
 ### 5. Emails
 
-1. In CloudMailin, add `forourschool.org` as an outbound sending domain and
+1. In CloudMailin, add the sending domain, `selfmanagedbuilding.com`, and
    add the DNS records it lists wherever that domain's DNS is managed.
-2. From the CloudMailin outbound account, copy the username and API key.
+2. From the CloudMailin outbound account, copy the SMTP username and
+   password. The API takes the same two, as its username and API key.
 3. Set the function's secrets and deploy it. Skip the deploy line if the
    GitHub integration from step 1b deploys it.
 
@@ -435,7 +437,7 @@ superadmin decides it on the Admin page, `/admin`, which only emails in
    supabase secrets set \
      CLOUDMAILIN_USERNAME=xxx \
      CLOUDMAILIN_API_KEY=xxx \
-     FROM_EMAIL=372board@forourschool.org \
+     FROM_EMAIL=evan@selfmanagedbuilding.com \
      APP_URL=https://37212th.pages.dev
    supabase secrets unset RESEND_API_KEY
    supabase functions deploy send-reminders --project-ref YOUR_PROJECT_REF
