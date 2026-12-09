@@ -120,7 +120,7 @@ const CORS = {
 };
 
 // Where the logo is fetched from when APP_URL is not set.
-const DEFAULT_APP_URL = "https://37212th.pages.dev";
+const DEFAULT_APP_URL = "https://www.selfmanagedbuilding.com";
 const DEFAULT_FROM = "372board@forourschool.org";
 const PRODUCT = "Self-Managed Building";
 

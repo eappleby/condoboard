@@ -361,8 +361,31 @@
     const hide = (tab, off) => document.querySelectorAll('.tab[data-tab="' + tab + '"]').forEach((t) => { t.hidden = off; });
     hide("accounts", ro);
     hide("notifications", !seesNotices());
-    document.querySelectorAll('.nav-label[data-group="settings"]').forEach((l) => { l.hidden = !seesNotices(); });
+    syncNavGroups();
   }
+
+  // ---------------- menu groups ----------------
+  // Tasks, Directory, Building and Settings open and close, and only the
+  // group holding the open page starts open. Opening a page opens its
+  // group, and otherwise a group stays as it was left. The left menu and
+  // the phone's menu follow the same state.
+  function setNavGroup(name, open) {
+    document.querySelectorAll('.nav-group[data-group="' + name + '"]').forEach((g) => {
+      g.querySelector(".nav-toggle").setAttribute("aria-expanded", String(open));
+      g.querySelector(".nav-items").hidden = !open;
+    });
+  }
+  // A group with none of its pages left for this person is hidden, and a
+  // closed group holding the open page is marked.
+  function syncNavGroups() {
+    document.querySelectorAll(".nav-group").forEach((g) => {
+      g.hidden = ![...g.querySelectorAll(".tab")].some((t) => !t.hidden);
+      g.classList.toggle("has-active", !!g.querySelector(".tab.active"));
+    });
+  }
+  document.querySelectorAll(".nav-toggle").forEach((b) => b.addEventListener("click", () => {
+    setNavGroup(b.closest(".nav-group").dataset.group, b.getAttribute("aria-expanded") !== "true");
+  }));
   function roleById(id) { return S.roles.find((r) => r.id === id); }
   function sortedRoles() {
     return S.roles.slice().sort((a, b) =>
@@ -459,40 +482,42 @@
   // ------------------------------------------------------------------
   // Rendering
   // ------------------------------------------------------------------
-  function assigneeChip(t) {
+  // Home's tables. Each row opens its responsibility: the title is a
+  // button for the keyboard, and the whole row answers the mouse.
+  function holderName(t) {
     const r = roleById(t.role_id);
-    if (!r) return '<span class="assignee-chip"><span class="avatar avatar-none" aria-hidden="true">NA</span>Unassigned</span>';
-    const m = memberById(r.member_id);
-    const pic = m ? avatar(m) : '<span class="avatar avatar-none" aria-hidden="true">' +
-      esc(r.name.trim().charAt(0).toUpperCase()) + "</span>";
-    return '<span class="assignee-chip">' + pic + '<span><span class="role-name">' + esc(r.name) +
-      "</span>, " + esc(m ? m.name : "vacant") + "</span></span>";
+    const m = r && memberById(r.member_id);
+    return m ? m.name : r ? r.name + ", vacant" : "Unassigned";
   }
-
-  // doneOn is set when the card sits in the completed list. A repeating item
-  // stays open after it is done, so there the card shows when it was done.
-  function taskCard(t, doneOn) {
-    const due = doneOn ? { text: "Done " + fmtDate(doneOn), cls: "" } : dueText(t);
-    const v = vendorById(t.vendor_id);
-    const bits = ['<span class="badge badge-cat">' + esc(t.category || "Other") + "</span>"];
-    if (t.priority === "high" && isActive(t)) bits.push('<span class="badge badge-high">High priority</span>');
-    if (isRecurring(t)) bits.push("<span>Repeats " + RECUR_LABEL[t.recurrence].toLowerCase() + "</span>");
-    if (t.estimated_cost != null) bits.push('<span class="badge badge-cost">' + esc(fmtMoney(t.estimated_cost)) + "</span>");
-    if (v) bits.push("<span>" + esc(v.name) + "</span>");
-    const acct = accountById(t.account_id);
-    if (acct) bits.push("<span>" + esc(acct.name) + "</span>");
-    if (doneOn && isActive(t) && t.due_date) bits.push("<span>Next due " + esc(fmtDate(t.due_date)) + "</span>");
-    const mod = (doneOn || t.status === "done") ? " is-done" : due.cls ? " is-" + due.cls : "";
-    return '<button type="button" class="task-card' + mod + '" data-task="' + t.id + '">' +
-      '<span class="row1"><span class="title">' + esc(t.title) + "</span>" +
-      '<span class="due ' + due.cls + '">' + esc(due.text) + "</span></span>" +
-      '<span class="meta">' + assigneeChip(t) + " " + bits.join(" ") + "</span></button>";
+  // How far off a date is, in words, for the Needs attention table.
+  function dueWords(t) {
+    const n = daysUntil(t.due_date);
+    if (n == null) return "";
+    if (n < 0) {
+      const yrs = Math.floor(-n / 365);
+      return yrs >= 1 ? yrs + (yrs === 1 ? " year" : " years") + " overdue" : -n + (n === -1 ? " day" : " days") + " overdue";
+    }
+    return n === 0 ? "Due today" : n === 1 ? "Due tomorrow" : "Due in " + n + " days";
   }
-
-  function renderList(elId, tasks, emptyMsg) {
-    $(elId).innerHTML = tasks.length
-      ? tasks.map((t) => taskCard(t)).join("")
-      : '<p class="none">' + emptyMsg + "</p>";
+  function doneButton(t) {
+    return !isActive(t) || isOngoing(t) || (reader() && memberOfTask(t) !== myId()) ? ""
+      : '<button type="button" class="btn-done" data-done="' + t.id + '" aria-label="Mark done">' +
+        '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">' +
+        '<path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2.2" ' +
+        'stroke-linecap="round" stroke-linejoin="round"/></svg>Done</button>';
+  }
+  // cols: the headings after Responsibility, and a cell for each.
+  function dashTable(id, rows, cols, empty) {
+    const h = $(id + "-h");
+    h.innerHTML = h.textContent.replace(/\s*\d+$/, "") + (rows.length ? ' <span class="dash-count">' + rows.length + "</span>" : "");
+    $(id).innerHTML = !rows.length ? '<p class="none">' + empty + "</p>"
+      : '<div class="table-wrap"><table class="table dash-table"><thead><tr><th scope="col">Responsibility</th>' +
+        cols.map((c) => '<th scope="col"' + (c.cls ? ' class="' + c.cls + '"' : "") + ">" + c.head + "</th>").join("") +
+        "</tr></thead><tbody>" + rows.map((x) => {
+          const t = x.t || x;
+          return '<tr data-task="' + t.id + '"><td><button type="button" class="row-open">' + esc(t.title) + "</button></td>" +
+            cols.map((c) => "<td" + (c.cls ? ' class="' + c.cls + '"' : "") + ">" + c.cell(x) + "</td>").join("") + "</tr>";
+        }).join("") + "</tbody></table></div>";
   }
 
   function renderDashboard() {
@@ -524,23 +549,27 @@
       if (!isOngoing(t) && t.due_date && t.due_date <= yearOut) return sum + cost;
       return sum;
     }, 0);
-    $("stats").innerHTML =
-      '<div class="stat stat-red"><div class="num">' + overdue.length + '</div><div class="lbl">Overdue</div></div>' +
-      '<div class="stat stat-amber"><div class="num">' + soon.length + '</div><div class="lbl">Due in 30 days</div></div>' +
-      '<div class="stat stat-blue"><div class="num">' + open.length + '</div><div class="lbl">Active responsibilities</div></div>' +
-      '<div class="stat stat-green"><div class="num">' + S.vendors.filter((v) => v.status !== "past").length +
-        '</div><div class="lbl">Vendors on file</div></div>' +
-      '<div class="stat stat-blue"><div class="num">' + esc(fmtMoney(Math.round(annualCost)) || "$0") +
-        '</div><div class="lbl">Expected annual cost</div></div>';
+    $("stats").innerHTML = [
+      ["stat-red", overdue.length, "Overdue"],
+      ["", soon.length, "Due in 30 days"],
+      ["", open.length, "Active responsibilities"],
+      ["", S.vendors.filter((v) => v.status !== "past").length, "Vendors on file"],
+      ["", fmtMoney(Math.round(annualCost)) || "$0", "Expected annual cost"],
+    ].map(([cls, num, lbl]) => '<div class="stat ' + cls + '"><div class="lbl">' + lbl + '</div><div class="num">' + esc(String(num)) + "</div></div>").join("");
 
-    renderList("list-overdue", overdue, "Nothing is overdue.");
-    renderList("list-soon", soon, "Nothing is due in the next 30 days.");
-    renderList("list-later", later.slice(0, 8), "Nothing scheduled further out.");
-    $("list-done").innerHTML = done.length
-      ? done.map((x) => taskCard(x.t, x.on)).join("")
-      : '<p class="none">Nothing completed yet.</p>';
-    renderList("list-nodate", nodate, "Everything has a date.");
-    renderList("list-ongoing", ongoing, "Nothing ongoing.");
+    const who = { head: "Assigned to", cell: (x) => esc(holderName(x.t || x)) };
+    dashTable("dash-attention", overdue.concat(soon), [
+      who,
+      { head: "Due", cls: "t-date t-wide", cell: (t) => esc(fmtDate(t.due_date)) },
+      { head: "Status", cell: (t) => '<span class="' + (daysUntil(t.due_date) < 0 ? "due-overdue" : "due-soon") + '">' + esc(dueWords(t)) + "</span>" },
+      { head: '<span class="visually-hidden">Mark done</span>', cls: "t-act", cell: doneButton },
+    ], "Nothing is overdue or due in the next 30 days.");
+    dashTable("dash-later", later.slice(0, 8), [who, { head: "Due", cls: "t-date", cell: (t) => esc(fmtDate(t.due_date)) }],
+      "Nothing is scheduled further out.");
+    dashTable("dash-done", done, [who, { head: "Completed", cls: "t-date", cell: (x) => esc(fmtDate(x.on)) }],
+      "Nothing completed yet.");
+    dashTable("dash-ongoing", ongoing, [who], "Nothing ongoing.");
+    dashTable("dash-nodate", nodate, [who], "Everything has a date.");
   }
 
   function linksFor(kind, id) {
@@ -3037,8 +3066,8 @@
     const moving = S.invoices.filter((i) => i.status === "processing");
     const year = todayStr().slice(0, 4);
     const paid = S.invoices.filter((i) => i.status === "paid" && String(i.paid_on || "").slice(0, 4) === year);
-    const tile = (cls, list, lbl) => '<div class="stat ' + cls + '"><div class="num">' + esc(fmtCents(sum(list))) +
-      '</div><div class="lbl">' + lbl + "</div></div>";
+    const tile = (cls, list, lbl) => '<div class="stat ' + cls + '"><div class="lbl">' + lbl + '</div><div class="num">' +
+      esc(fmtCents(sum(list))) + "</div></div>";
     $("billing-stats").innerHTML = tile("stat-red", late, "Past due") + tile("stat-amber", due, "Due") +
       tile("stat-blue", moving, "Processing") + tile("stat-green", paid, "Paid in " + year);
   }
@@ -3255,12 +3284,10 @@
     // A resident who owns nothing has no Billing page.
     const shut = !billingAvailable || (reader() && !ownerMode());
     document.querySelectorAll('.tab[data-tab="billing"]').forEach((t) => { t.hidden = shut; });
+    syncNavGroups();
     if (shut) return;
     document.body.classList.toggle("is-manager", isManager());
     const mine = ownerView();
-    // A board member looking at their own apartment sees it as an owner
-    // would have before owners had the rest of the site: alone on the page.
-    document.body.classList.toggle("owner-mode", mine && !reader());
     const missing = !ownerMode() && !S.billing ? "The billing tables are missing. Apply the migrations. See the README." : "";
     $("billing-note").textContent = billingError || missing;
     $("billing-note").hidden = !(billingError || missing);
@@ -4136,8 +4163,8 @@
 
   const VIEWS = ["dashboard", "tasks", "vendors", "accounts", "billing", "board", "fixtures", "schedules", "notifications", "admin"];
 
-  // The tabs appear twice, once in the top bar and once in the mobile
-  // sidebar, so both copies are kept in step.
+  // The tabs appear twice, once in the left menu and once in the phone's
+  // menu, so both copies are kept in step.
   function showView(name) {
     currentView = name;
     document.querySelectorAll(".tab").forEach((t) => {
@@ -4146,6 +4173,9 @@
       if (on) t.setAttribute("aria-current", "page");
       else t.removeAttribute("aria-current");
     });
+    const group = document.querySelector('.tab[data-tab="' + name + '"]');
+    if (group && group.closest(".nav-group")) setNavGroup(group.closest(".nav-group").dataset.group, true);
+    syncNavGroups();
     VIEWS.forEach((v) => { $("view-" + v).hidden = v !== name; });
     setPageTitle(name);
     if (name === "admin") loadAdmin();
@@ -4161,10 +4191,10 @@
     setAddress(tag === "dashboard" ? "" : tag);
   }
 
-  // The page's name, over its content. An owner's one page has none.
+  // The page's name, over its content.
   function setPageTitle(name) {
     const tab = document.querySelector('.tab[data-tab="' + name + '"]');
-    $("page-title").textContent = ownerView() && !reader() && name === "billing" ? "" : tab ? tab.textContent : "";
+    $("page-title").textContent = tab ? tab.textContent : "";
   }
 
   // Links into the site, used by the emails. "/vendors" opens a tab, and
@@ -4293,7 +4323,7 @@
   document.querySelectorAll(".brand-home").forEach((a) =>
     a.addEventListener("click", (e) => {
       e.preventDefault();
-      showView(adminOnly() ? "admin" : ownerView() ? "billing" : "dashboard");
+      showView(adminOnly() ? "admin" : "dashboard");
       closeSidebar();
       window.scrollTo(0, 0);
     }));
@@ -4518,15 +4548,47 @@
       S.plans.forEach((p) => add("Recurring charge", p.name, "", "charge/" + p.id));
       S.invoices.forEach((i) => { const u = unitById(i.unit_id); add("Invoice", "Invoice " + i.number, [i.description, u ? unitLabel(u) : ""].filter(Boolean).join(", "), "invoice/" + i.id, [u ? u.name : ""]); });
     }
+    searchPages(add);
     return out;
+  }
+  // The pages are found too, so "vendors" or "waitlist" goes there. Only
+  // pages this person can open are offered, read from the menu itself.
+  const PAGE_WORDS = { dashboard: ["dashboard", "overview"], tasks: ["to do"], schedules: ["trash", "rotation"],
+    billing: ["payments", "invoices", "dues", "charges"], board: ["directory", "residents", "owners", "members"],
+    vendors: ["contractors"], accounts: ["passwords", "logins", "portals", "utilities"], fixtures: ["paint", "colors"],
+    notifications: ["emails", "reminders"], admin: ["platform"] };
+  function searchPages(add) {
+    const page = (label, path, sub, more) => add("Page", label, sub, path, more);
+    document.querySelectorAll("#tabs .tab").forEach((t) => {
+      const g = t.closest(".nav-group");
+      if (t.hidden || (g && g.hidden) || (adminOnly() && !t.classList.contains("tab-admin"))) return;
+      const name = t.dataset.tab;
+      page(t.textContent.trim(), name === "dashboard" ? "" : name === "board" ? "people" : name,
+        g ? g.querySelector(".nav-toggle").textContent.trim() : "", PAGE_WORDS[name]);
+    });
+    const billing = document.querySelector('#tabs .tab[data-tab="billing"]');
+    if (billing && !billing.hidden && !adminOnly()) {
+      if (reader()) MINE_TABS.forEach((t) => page(MINE_TAB_LABEL[t], t === "invoices" ? "mine" : "mine/" + t, "Billing"));
+      else {
+        [["units", "Apartments"], ["invoices", "Invoices"], ["payments", "Payments"], ["plans", "Recurring charges"], ["settings", "Billing settings"]]
+          .forEach(([k, l]) => page(l, k === "units" ? "billing" : "billing/" + k, "Billing"));
+        if (canSwitch()) page("Your apartment", "mine", "Billing");
+      }
+    }
+    if (SESSION && SESSION.superadmin) {
+      [["buildings", "Buildings"], ["waitlist", "Waitlist"], ["payments", "Payments"]]
+        .forEach(([k, l]) => page(l, k === "buildings" ? "admin" : "admin/" + k, "Admin"));
+    }
+    if (myId() || demoMode) add("Page", "Your account", "Name, phone and email", null, ["profile", "email", "phone"]);
   }
   function searchFor(query) {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     if (!words.length) return [];
     const q = words.join(" ");
     const rank = (it) => { const l = it.label.toLowerCase(); return l.startsWith(q) ? 0 : l.includes(q) ? 1 : 2; };
+    // A page comes before a record that matches as well.
     return searchItems().filter((it) => words.every((w) => it.text.includes(w)))
-      .sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label)).slice(0, 12);
+      .sort((a, b) => rank(a) - rank(b) || (a.type !== "Page") - (b.type !== "Page") || a.label.localeCompare(b.label)).slice(0, 12);
   }
   let searchHits = [], searchAt = -1;
   function closeSearch() {
@@ -4566,7 +4628,9 @@
     $("global-search").value = "";
     closeSearch();
     $("global-search").blur();
-    try { history.pushState(null, "", "/" + it.path); } catch (e) { /* file:// */ }
+    // Your account is a dialog, not an address.
+    if (it.path === null) { openMeModal(); return; }
+    try { history.pushState(null, "", "/" + it.path + location.search); } catch (e) { /* file:// */ }
     route();
   }
   $("global-search").addEventListener("input", renderSearch);
@@ -4730,7 +4794,7 @@
     const paid = rows.filter((p) => p.status === "succeeded");
     const sum = (list, f) => list.reduce((n, p) => n + (f(p) ? p.amount_cents : 0), 0);
     const through = (p) => p.method === "bank" || p.method === "card";
-    const stat = (num, lbl) => '<div class="stat"><div class="num">' + esc(num) + '</div><div class="lbl">' + esc(lbl) + "</div></div>";
+    const stat = (num, lbl) => '<div class="stat"><div class="lbl">' + esc(lbl) + '</div><div class="num">' + esc(num) + "</div></div>";
     $("admin-pay-stats").innerHTML = stat(fmtCents(sum(paid, through)), "Processed") + stat(fmtCents(sum(paid, (p) => p.method === "bank")), "By bank") +
       stat(fmtCents(sum(paid, (p) => p.method === "card")), "By card") + stat(fmtCents(sum(paid, (p) => p.method === "manual")), "Recorded by the board");
 
@@ -4853,6 +4917,7 @@
     document.title = SESSION && SESSION.building ? name + " | " + PRODUCT : PRODUCT;
     const admin = !!(SESSION && SESSION.superadmin);
     document.querySelectorAll(".tab-admin").forEach((t) => { t.hidden = !admin; });
+    syncNavGroups();
     document.querySelectorAll(".signout").forEach((a) => { a.hidden = demoMode; });
     // A superadmin inside a building that is not their own is told so.
     const guest = admin && SESSION.building && !(SESSION.buildings || []).some((b) => b.id === SESSION.building.id) && !demoMode;

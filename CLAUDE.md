@@ -81,9 +81,8 @@ and replies in chat:
   Admin page alone. `buildingName()` is the name to show, and replaced
   every hard coded "372 12th".
 * `ME` is the same person as the billing function sees them, from its
-  `/me`, fetched only when the building has billing. An owner who is not on
-  the board gets `owner-mode`: the Billing view alone, no menu, and no
-  `store.load()`, which the proxy would refuse anyway. See Billing.
+  `/me`, fetched only when the building has billing. See Billing and "What
+  a resident or an owner sees".
   `billingAvailable` is set in `start()` from the building, and nothing
   calls the billing function or reads a billing table when it is false.
 
@@ -229,6 +228,26 @@ that is secure. Supabase Auth is the login. The rest is this:
   must stay as a key Supabase still verifies, or the building token stops
   working. Nothing here was tried against the live project from the
   container, which cannot reach it.
+
+## The address
+
+The site's address is `https://www.selfmanagedbuilding.com`, since Evan
+asked on 2026-12-09 to move everything there from `37212th.pages.dev`. The
+domain was bought in Evan's other Cloudflare account, so `www` is a Pages
+custom domain reached by a DNS only CNAME from that account, and the bare
+domain forwards to `www` through a Redirect Rule there. Moving the domain
+into the Pages account later changes none of the code.
+
+Four settings carry the address: `CANONICAL_URL` on the Pages project,
+which `functions/_middleware.js` uses to send page loads on the project's
+own `pages.dev` address to the site; `APP_URL` in the Edge Functions'
+secrets, for every link in an email and Stripe's return addresses; the
+Site URL in Supabase Auth, for the sign-in email's link; and
+`DEFAULT_APP_URL` in both functions, used only when `APP_URL` is unset.
+The middleware moves only GET and HEAD on a three label `.pages.dev` host,
+so a preview deployment, the one click mute POST in older emails and
+local testing stay put. Nothing else in the code names the address: the
+Pages Functions take it from the request.
 
 ## Data model
 
@@ -606,8 +625,10 @@ after a bank was linked, so autopay shows, and Invoices after a payment. An owne
 who is not on the board only ever gets the second. A board member tied to
 an apartment gets Board member and Apartment owner in the account menu,
 where Evan asked for the switch to live: `setOwnerView()` flips `viewAs`,
-and `ownerView()` puts `owner-mode` on the body, which hides the tabs, so
-the menu is the way back, to the tab they left. The address reads `/mine`
+and `ownerView()` makes the Billing page their apartment. The menu and
+search stay, since Evan asked on 2026-12-09 for owners to have both, so
+the switch only changes Billing. Choosing Board member goes back to the
+tab they left. The address reads `/mine`
 there. `route()` opens it, and leaves
 it for any other address. Stripe sends people back to `/mine`, and the
 emails to owners link to it, while the emails to the board link to
@@ -765,13 +786,38 @@ The builders are pure on purpose. There is no Deno in the container. To
 test, copy `index.ts` without the `npm:` import line and import it from a
 script run with `node --experimental-strip-types`.
 
+## Home
+
+Home is figures and tables, since Evan found the cards hard to follow on
+2026-12-09. `#stats` is one strip of five figures, label over number,
+divided by hairlines: the `.stats` rules at the end of `style.css` draw it
+with a 1px gap over the border colour, and Billing's and Admin's figures
+use the same strip. Under it `dashTable()` draws each table:
+Needs attention (overdue then due in 30 days, with Due, Status in words
+from `dueWords()` and the Done button from `doneButton()`), then a grid of
+Coming up (the next eight), Recently completed (six), Ongoing and No date
+set. Each row's title is a `.row-open` button and the row has
+`data-task`, so the delegated click opens the responsibility. An empty
+table is a line saying so. On a phone the Due date and Done columns go,
+since the status words say when and the dialog has Done.
+
 ## The frame
 
 A fixed menu down the left, `#sidenav`, with the page beside it in
 `#shell`. The menu's top shows the building's name over the product's. Its
-pages are grouped: Home, Responsibilities, Schedules, Billing, then People,
-Vendors, Accounts and Fixtures under Directory, then Notifications under
-Settings, and Admin for a superadmin. The top bar holds the search box and
+pages are Home, then the Tasks group (Responsibilities, Schedules), Billing,
+the Directory group (People, Vendors), the Building group (Fixtures,
+Accounts) and the Settings group (Notifications, and Admin for a
+superadmin). Evan asked on 2026-12-09 for headings and pages to be told
+apart and for the groups to stay closed until opened. A group is a
+`.nav-group` with a `.nav-toggle` heading, which has a chevron and
+`aria-expanded`, over its `.nav-items`. Only the open page's group starts
+open: `showView()` opens it through `setNavGroup()`, which also keeps the
+left menu and the phone's in step, and otherwise a group stays as it was
+left. `syncNavGroups()` hides a group with none of its pages left for this
+person and marks a closed group holding the open page with `has-active`.
+Call it after hiding or showing any `.tab`. The pages at the top level
+are as dark as the headings, and the pages inside a group are quieter. The top bar holds the search box and
 the account menu. The page's name is an `h1` over its content, set by
 `setPageTitle()`. Below 1024px the menu is hidden and a hamburger opens the
 slide out copy, `#sidebar`. Add responsibility lives on the
@@ -785,8 +831,11 @@ it, and `searchFor()` keeps those containing every word typed, names that
 start with the words first. Arrow keys move, Enter or a press opens through
 `route()`, Escape closes, and `/` jumps to the box from anywhere that is
 not a field. A new kind of record needs a line in `searchItems()`.
-Passwords are never in it. Owners and a superadmin with no building have
-no search box.
+Passwords are never in it. `searchPages()` adds the pages, read from the
+menu so only pages this person can open are offered, with `PAGE_WORDS`
+for other words that find them, then Billing's and Admin's sub-pages and
+Your account, which opens its dialog. A page comes before a record that
+matches as well. A superadmin with no building has no search box.
 
 Signed out, the site is three pages drawn by `showPublic()`: the homepage
 at `/`, which is one line, a Request access button and
@@ -934,8 +983,7 @@ on, and blue is the one thing to press or the page that is open. The block
 headed "the plain look" at the end of `style.css` does this by overriding
 what came before: the tone classes (`tone-amber`, `tone-blue` and so on)
 are still in the markup and in `ACCOUNT_TONE` and `FIXTURE_TONE` but set
-nothing, section headings and the dashboard's status headings are small
-grey capitals, cards have one thin border and no coloured edge, tables
+nothing, section headings are small grey capitals, cards have one thin border and no coloured edge, tables
 have white headings, and nothing has a shadow but the menus that float.
 Do not add tints, coloured edges or shadows back. Sortable headings and
 search results use `--hover` or `--primary-soft` when hovered. Anything new
@@ -974,9 +1022,8 @@ they own and to Home when they do not, and `/accounts` to Home.
 An owner used to get the apartment page alone, with the menu hidden by
 `owner-mode`. Now they get the frame, and Billing in it is their
 apartment: `ownerMode()` still means "billing shows my apartment".
-`owner-mode` is left for a board member looking at their own apartment
-through the account menu, and for the page that says a login opens
-nothing.
+`owner-mode` is left only for `showNone()`, the page that says a login
+opens nothing.
 
 For a reader the Notifications page is `#my-notices`, from
 `renderMyNotices()`, in place of the board's form: the address the emails
@@ -1136,6 +1183,7 @@ The apartment is stored as a bare number, since "Apt" is implied, and
 
 ## Testing
 
+`tests/middleware.test.mjs` covers the redirect to the site's address.
 README.md, "Testing on your own computer", runs the real thing locally:
 `supabase start`, `supabase functions serve` and `wrangler pages dev` on
 port 8788, with `.dev.vars` and `supabase/functions/.env` made from the

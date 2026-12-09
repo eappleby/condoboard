@@ -66,7 +66,7 @@ export const ALERT_AFTER = 7;
 /** Most invoices in one payment. Stripe caps a metadata value at 500 characters. */
 export const MAX_PER_PAYMENT = 10;
 
-const DEFAULT_APP_URL = "https://37212th.pages.dev";
+const DEFAULT_APP_URL = "https://www.selfmanagedbuilding.com";
 const DEFAULT_FROM = "372board@forourschool.org";
 const PRODUCT = "Self-Managed Building";
 const MONTHS = ["January", "February", "March", "April", "May", "June",

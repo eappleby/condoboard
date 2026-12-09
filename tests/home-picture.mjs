@@ -35,6 +35,8 @@ await page.evaluate((names) => {
   for (let n = walk.nextNode(); n; n = walk.nextNode()) {
     for (const [from, to] of Object.entries(names)) if (n.nodeValue.includes(from)) n.nodeValue = n.nodeValue.replace(from, to);
   }
+  // The account button's initials were drawn from the sample name.
+  document.querySelectorAll("#user-btn .avatar").forEach((a) => { a.textContent = "SR"; });
 }, NAMES);
 await page.screenshot({ path: out });
 await browser.close();

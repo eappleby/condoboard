@@ -77,17 +77,35 @@
     <a class="brand brand-home nav-brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span class="nav-names"><span class="nav-building" data-building-name></span><span class="nav-product">Self-Managed Building</span></span></a>
     <nav class="tabs" id="tabs" aria-label="Sections">
       <button class="tab active" data-tab="dashboard" aria-current="page">Home</button>
-      <button class="tab" data-tab="tasks">Responsibilities</button>
-      <button class="tab" data-tab="schedules">Schedules</button>
+      <div class="nav-group" data-group="tasks">
+        <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-tasks">Tasks<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-items" id="nav-tasks" hidden>
+          <button class="tab" data-tab="tasks">Responsibilities</button>
+          <button class="tab" data-tab="schedules">Schedules</button>
+        </div>
+      </div>
       <button class="tab" data-tab="billing">Billing</button>
-      <div class="nav-label">Directory</div>
-      <button class="tab" data-tab="board">People</button>
-      <button class="tab" data-tab="vendors">Vendors</button>
-      <button class="tab" data-tab="accounts">Accounts</button>
-      <button class="tab" data-tab="fixtures">Fixtures</button>
-      <div class="nav-label" data-group="settings">Settings</div>
-      <button class="tab" data-tab="notifications">Notifications</button>
-      <button class="tab tab-admin" data-tab="admin" hidden>Admin</button>
+      <div class="nav-group" data-group="directory">
+        <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-directory">Directory<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-items" id="nav-directory" hidden>
+          <button class="tab" data-tab="board">People</button>
+          <button class="tab" data-tab="vendors">Vendors</button>
+        </div>
+      </div>
+      <div class="nav-group" data-group="building">
+        <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-building">Building<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-items" id="nav-building" hidden>
+          <button class="tab" data-tab="fixtures">Fixtures</button>
+          <button class="tab" data-tab="accounts">Accounts</button>
+        </div>
+      </div>
+      <div class="nav-group" data-group="settings">
+        <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-settings">Settings<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-items" id="nav-settings" hidden>
+          <button class="tab" data-tab="notifications">Notifications</button>
+          <button class="tab tab-admin" data-tab="admin" hidden>Admin</button>
+        </div>
+      </div>
     </nav>
   </aside>
 
@@ -129,17 +147,35 @@
     </div>
     <nav class="sidebar-nav" aria-label="Sections">
       <button class="tab active" data-tab="dashboard" aria-current="page">Home</button>
-      <button class="tab" data-tab="tasks">Responsibilities</button>
-      <button class="tab" data-tab="schedules">Schedules</button>
+      <div class="nav-group" data-group="tasks">
+        <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="side-tasks">Tasks<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-items" id="side-tasks" hidden>
+          <button class="tab" data-tab="tasks">Responsibilities</button>
+          <button class="tab" data-tab="schedules">Schedules</button>
+        </div>
+      </div>
       <button class="tab" data-tab="billing">Billing</button>
-      <div class="nav-label">Directory</div>
-      <button class="tab" data-tab="board">People</button>
-      <button class="tab" data-tab="vendors">Vendors</button>
-      <button class="tab" data-tab="accounts">Accounts</button>
-      <button class="tab" data-tab="fixtures">Fixtures</button>
-      <div class="nav-label" data-group="settings">Settings</div>
-      <button class="tab" data-tab="notifications">Notifications</button>
-      <button class="tab tab-admin" data-tab="admin" hidden>Admin</button>
+      <div class="nav-group" data-group="directory">
+        <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="side-directory">Directory<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-items" id="side-directory" hidden>
+          <button class="tab" data-tab="board">People</button>
+          <button class="tab" data-tab="vendors">Vendors</button>
+        </div>
+      </div>
+      <div class="nav-group" data-group="building">
+        <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="side-building">Building<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-items" id="side-building" hidden>
+          <button class="tab" data-tab="fixtures">Fixtures</button>
+          <button class="tab" data-tab="accounts">Accounts</button>
+        </div>
+      </div>
+      <div class="nav-group" data-group="settings">
+        <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="side-settings">Settings<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-items" id="side-settings" hidden>
+          <button class="tab" data-tab="notifications">Notifications</button>
+          <button class="tab tab-admin" data-tab="admin" hidden>Admin</button>
+        </div>
+      </div>
     </nav>
     <div class="sidebar-foot">
       <button type="button" class="signout" data-signout hidden>Sign out</button>
@@ -152,35 +188,27 @@
     <!-- ============ DASHBOARD ============ -->
     <section id="view-dashboard" class="view" aria-label="Dashboard">
       <div class="stats" id="stats"></div>
+      <section class="dash-section" aria-labelledby="dash-attention-h">
+        <h2 class="dash-h" id="dash-attention-h">Needs attention</h2>
+        <div id="dash-attention"></div>
+      </section>
       <div class="dash-grid">
-        <div class="dash-col">
-          <section class="dash-section">
-            <h2><span class="status-key status-key-overdue">Overdue</span></h2>
-            <div class="card-list" id="list-overdue"></div>
-          </section>
-          <section class="dash-section">
-            <h2><span class="status-key status-key-soon">Due in the next 30 days</span></h2>
-            <div class="card-list" id="list-soon"></div>
-          </section>
-          <section class="dash-section">
-            <h2><span class="status-key status-key-later">Coming up later</span></h2>
-            <div class="card-list" id="list-later"></div>
-          </section>
-        </div>
-        <div class="dash-col">
-          <section class="dash-section">
-            <h2><span class="status-key status-key-done">Recently completed</span></h2>
-            <div class="card-list" id="list-done"></div>
-          </section>
-          <section class="dash-section">
-            <h2><span class="status-key status-key-ongoing">Ongoing</span></h2>
-            <div class="card-list" id="list-ongoing"></div>
-          </section>
-          <section class="dash-section">
-            <h2><span class="status-key status-key-nodate">No date set</span></h2>
-            <div class="card-list" id="list-nodate"></div>
-          </section>
-        </div>
+        <section class="dash-section" aria-labelledby="dash-later-h">
+          <h2 class="dash-h" id="dash-later-h">Coming up</h2>
+          <div id="dash-later"></div>
+        </section>
+        <section class="dash-section" aria-labelledby="dash-done-h">
+          <h2 class="dash-h" id="dash-done-h">Recently completed</h2>
+          <div id="dash-done"></div>
+        </section>
+        <section class="dash-section" aria-labelledby="dash-ongoing-h">
+          <h2 class="dash-h" id="dash-ongoing-h">Ongoing</h2>
+          <div id="dash-ongoing"></div>
+        </section>
+        <section class="dash-section" aria-labelledby="dash-nodate-h">
+          <h2 class="dash-h" id="dash-nodate-h">No date set</h2>
+          <div id="dash-nodate"></div>
+        </section>
       </div>
     </section>
 

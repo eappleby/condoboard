@@ -47,6 +47,7 @@ Everything but Stripe's per payment fee runs on free tiers:
 | `functions/_access.js` | Accepts a Cloudflare Access login during the change to the site's own login. |
 | `terms.html`, `privacy.html` | The Terms of Service and the Privacy Policy, at `/terms` and `/privacy`. |
 | `functions/mute.js` | Pages Function. The "stop these reminders" page that every notice links to. |
+| `functions/_middleware.js` | Sends page loads on the Pages project's own address to the site's address. |
 | `mute/logo.png` | Copy of `apple-touch-icon.png`, used as the logo in emails. |
 | `supabase/config.toml` | Supabase CLI project config. |
 | `supabase/migrations/*.sql` | Schema and data, applied with `supabase db push --remote`. |
@@ -63,18 +64,22 @@ sample data and nothing is saved.
 
 * **Search.** One box in the top bar finds anything in the building:
   responsibilities, vendors and their contacts, accounts, people, roles,
-  fixtures, schedules, apartments, recurring charges and invoices.
-  Passwords are never searched. Press `/` to jump to it.
-* **Menu.** Down the left: Home, Responsibilities, Schedules and Billing,
-  then People, Vendors, Accounts and Fixtures under Directory, then
-  Notifications under Settings. A resident or an owner sees the same menu
-  without Accounts, and Billing only with an apartment of their own. On a narrow screen it opens from the menu
-  button.
-* **Home.** Overdue, due in the next 30 days, coming up later,
-  recently completed, and anything with no date set. Five counters
-  across the top, including the expected annual cost: each repeating item
-  counted as often as it comes round in a year, plus one time items that are
-  overdue or due within the year.
+  fixtures, schedules, apartments, recurring charges and invoices, and the
+  pages themselves, so "vendors" or "waitlist" goes there. Passwords are
+  never searched. Press `/` to jump to it.
+* **Menu.** Down the left: Home; Tasks, holding Responsibilities and
+  Schedules; Billing; Directory, holding People and Vendors; Building,
+  holding Fixtures and Accounts; and Settings, holding Notifications and
+  Admin. A group opens when its heading is pressed, and the group of the
+  page that is open starts open. A resident or an owner sees the same menu
+  and search without Accounts, and Billing only with an apartment of their
+  own. On a narrow screen it opens from the menu button.
+* **Home.** Five figures in one strip across the top, including the
+  expected annual cost: each repeating item counted as often as it comes
+  round in a year, plus one time items that are overdue or due within the
+  year. Under them, tables: Needs attention (overdue and due in the next
+  30 days, with Done), Coming up, Recently completed, Ongoing, and No date
+  set.
 * **Responsibilities.** A searchable list, with status, category and person
   filters behind the Filter button, sortable by any column heading. Each item
   carries a category, priority, due date, the date it was last done, an
@@ -298,6 +303,21 @@ are ignored.
    directory `/`. The `functions` folder is picked up on its own.
 4. The site goes live at `https://<project>.pages.dev` and every push
    redeploys it.
+5. The site's own address is `https://www.selfmanagedbuilding.com`. The
+   domain sits in a different Cloudflare account from the Pages project,
+   so:
+   * In the Pages project, under Custom domains, add
+     `www.selfmanagedbuilding.com`.
+   * In the account that holds the domain, add a CNAME record `www`
+     pointing at `<project>.pages.dev`, DNS only.
+   * In that account, forward the bare domain: an `A` record for `@` to
+     `192.0.2.1`, proxied, and a Redirect Rule from
+     `selfmanagedbuilding.com` to `https://www.selfmanagedbuilding.com`
+     that keeps the path and query, status 301.
+   * In the Pages project, add the variable `CANONICAL_URL` set to
+     `https://www.selfmanagedbuilding.com`. `functions/_middleware.js`
+     then sends page loads on `<project>.pages.dev` there. A post, a
+     preview deployment's address and local testing stay where they are.
 
 ### 4. Logins
 
@@ -438,7 +458,7 @@ superadmin decides it on the Admin page, `/admin`, which only emails in
      CLOUDMAILIN_USERNAME=xxx \
      CLOUDMAILIN_API_KEY=xxx \
      FROM_EMAIL=evan@selfmanagedbuilding.com \
-     APP_URL=https://37212th.pages.dev
+     APP_URL=https://www.selfmanagedbuilding.com
    supabase secrets unset RESEND_API_KEY
    supabase functions deploy send-reminders --project-ref YOUR_PROJECT_REF
    ```
