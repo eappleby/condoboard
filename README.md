@@ -8,7 +8,7 @@ them done. Emails go out for the monthly summary, for responsibilities
 coming due, and for whoever is on a schedule such as the trash.
 
 It holds more than one building. Each building's records are kept apart by
-the database itself, people sign in with a code sent to their email, and a
+the database itself, people sign in with a link or code sent to their email, and a
 superadmin approves new buildings from a waitlist. 372 12th is the first
 building.
 
@@ -323,9 +323,11 @@ are ignored.
 
 ### 4. Logins
 
-People sign in with a code emailed to them. Supabase Auth, the open source
-login that comes with the Supabase project, makes the code, checks it and
-keeps the session. The site's Pages Functions decide who may be sent a code
+People sign in with an email that holds a link and a code. Either works.
+The link opens Sign in with a Finish signing in button, so a mail scanner
+that opens it signs nobody in. Supabase Auth, the open source login that
+comes with the Supabase project, makes the link and code, checks them and
+keeps the session. The site's Pages Functions decide who may be sent one
 and keep the session in HttpOnly cookies, which page scripts cannot read.
 
 A Supabase login alone opens nothing. For each request the proxy works out
@@ -352,20 +354,21 @@ another building. The anon key in `config.js` opens nothing at all.
    access. Until both are set there is no check. With them, a form is
    refused when Cloudflare cannot be reached.
 
-   The platform admin signs in like anyone else, with a code sent to that
+   The platform admin signs in like anyone else, with an email sent to that
    address, so the address has to receive mail first.
 
 2. In Supabase, under Authentication:
    * **Sign In / Providers.** Turn off "Allow new users to sign up". The
      site adds a person to Supabase Auth itself the first time they ask for
-     a code, and only when their email is on a building.
+     to sign in, and only when their email is on a building.
    * **Emails, SMTP Settings.** Turn on custom SMTP and enter the
      CloudMailin SMTP host (`smtp.cloudmta.net`), port 587, username and
      password, with the sender address the other emails use and the
      sender name Self-Managed Building. Without this, Supabase only emails the
      project's own team.
-   * **Emails, Templates, Magic Link.** Set the subject to "Your sign-in
-     code" and paste in `supabase/templates/sign-in-email.html`.
+   * **Emails, Templates, Magic Link.** Set the subject to "Sign in to
+     Self-Managed Building" and paste in
+     `supabase/templates/sign-in-email.html`.
    * **URL Configuration.** Set the Site URL to the site's address.
    * **Sign In / Providers, Email.** Set the email OTP expiration to 600
      seconds and the email OTP length to 8.
@@ -382,7 +385,7 @@ building:
 | Resident | on the People tab with an email, and not on the board | Home, Responsibilities, Schedules, People, Vendors and Fixtures, read only |
 | Owner | the same, and tied to an apartment on the Billing tab | what a resident reads, and that apartment's billing, which they can pay |
 | Superadmin | in `SUPERADMIN_EMAILS` | the Admin page and any building, as a board member |
-| Anyone else | | nothing. No code is sent |
+| Anyone else | | nothing. No email is sent |
 
 A resident or an owner never sees the Accounts page, its passwords, the
 board's billing pages or another apartment's billing. They change three
@@ -393,9 +396,9 @@ With a responsibility or a place on a schedule they also see
 Notifications, which lists what they are emailed.
 
 **Your account**, in the account menu, is where anyone changes their own
-name, phone and email. There are no passwords. A new email is proved with
-a code sent to it, then the person is moved to it in every building they
-are in, and the old address is told.
+name, phone and email. There are no passwords. A link and code go to the
+new email. Typing the code, or opening the link in the same browser, moves
+the person to it in every building they are in. The old address is told.
 
 **Inviting people.** Invite, on the People tab, takes a name, an email and
 what the person is, adds them and emails them at once. A board member and
@@ -505,7 +508,7 @@ Do this in Stripe's test mode first, then go live.
    apartment and add its owners on its Members tab. Only owners with an
    email can sign in.
 5. Nothing more is needed for an owner to sign in. An email tied to an
-   apartment can ask for a code.
+   apartment can ask for a sign-in email.
 6. In Stripe, switch to test mode. Under Settings, Payments, Payment
    methods, turn on ACH Direct Debit. Cards are already on. Each payment
    only narrows that list, so a method switched off there is not offered.
@@ -663,7 +666,7 @@ live project. You need Docker Desktop, the Supabase CLI and Node.
    cd ~/Projects/condoboard && npx wrangler pages dev . --port 8788 --compatibility-date 2026-12-01
    ```
 
-6. Open http://localhost:8788 and sign in. The code arrives in the local
+6. Open http://localhost:8788 and sign in. The email arrives in the local
    inbox at http://127.0.0.1:54324, whatever the address, so any email on
    a building's People works, and so does the one in `SUPERADMIN_EMAILS`.
    The database is at http://127.0.0.1:54323.

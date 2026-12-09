@@ -1,11 +1,13 @@
 // Self-Managed Building. Signing in and out, and the waitlist.
 //
-//   POST /auth/start     { email, turnstile }  emails a sign-in code, when
+//   POST /auth/start     { email, turnstile }  emails a sign-in link and
+//                        code, when
 //                        the email is on a building. The answer is the
 //                        same either way, so it never says which emails
 //                        exist.
-//   POST /auth/verify    { email, code } or { token_hash } from the link.
-//                        Sets the session cookies.
+//   POST /auth/verify    { email, code } typed, or { token_hash } from the
+//                        link. Sets the session cookies, or finishes an
+//                        email change.
 //   POST /auth/logout    ends the session.
 //   GET  /auth/me        who is signed in, their buildings and their role.
 //   POST /auth/building  { id }  opens another of the person's buildings.
@@ -15,21 +17,24 @@
 // set. See _turnstile.js. GET /auth/me tells a signed out page the site key.
 //   POST /auth/profile   { name, phone }  the signed in person's own
 //                        details, in the open building.
-//   POST /auth/email     { email }  emails a code to a new address, and
+//   POST /auth/email     { email }  emails a link and code to a new address.
 //   POST /auth/email/verify  { email, code }  moves the person to it.
 //
-// There are no passwords. A new address is proved the way a login is: a
-// code sent to it, typed back. Only then are the person's rows on People
-// moved, in every building they are in, and the session becomes the new
+// There are no passwords. A new address is proved the way a login is: the
+// code typed back, or the link opened in the same browser. /auth/email
+// remembers the new address in the smb_new_email cookie, and when that
+// address's link comes back to /auth/verify with the old session still
+// there, the change is made. Either way the person's rows on People move
+// to it in every building they are in, and the session becomes the new
 // address's.
 //
-// Supabase Auth makes the code, checks it, and keeps the session. This
-// only decides who may be sent one, and keeps the tokens in HttpOnly
-// cookies. A link in an email is never enough on its own: the page it
-// opens has a button, because mail scanners open links.
+// Supabase Auth makes the code and the link's token, checks them, and
+// keeps the session. This only decides who may be sent one, and keeps the
+// tokens in HttpOnly cookies. Signed out, the page the link opens has a
+// button, because mail scanners open links.
 
 import { authFetch, buildingCookie, clearCookies, configured, isSuperadmin, json, readCookies, rpc,
-  sameOrigin, sendMail, sessionCookies, superadmins, forgetToken } from "../_auth.js";
+  sameOrigin, sendMail, sessionCookies, superadmins, forgetToken, pendingEmailCookie } from "../_auth.js";
 import { buildingsOf, clearRoleCache, context } from "../_role.js";
 import { secretsReady } from "../_secrets.js";
 import { passesTurnstile, turnstileSiteKey } from "../_turnstile.js";
@@ -72,13 +77,20 @@ async function verify(env, request, body) {
   const resp = await authFetch(env, "verify", { method: "POST", body: payload });
   const s = resp.ok ? await resp.json().catch(() => null) : null;
   if (!s || !s.access_token || !s.refresh_token || !s.user || !s.user.email) {
-    return json({ error: hash ? "That link has expired or was already used. Ask for a new code."
+    return json({ error: hash ? "That link has expired or was already used. Ask for a new one."
       : "That code is not right, or it has expired. Check it or ask for a new one." }, 401);
+  }
+  const who = String(s.user.email).toLowerCase();
+  let pending = "";
+  try { pending = decodeURIComponent(readCookies(request).smb_new_email || ""); } catch (e) { /* a mangled cookie */ }
+  if (hash && pending && pending === who) return finishEmailChange(env, request, s, who);
+  const list = (await buildingsOf(env, who)) || [];
+  if (!list.length && !isSuperadmin(env, who)) {
+    await authFetch(env, "logout?scope=local", { method: "POST", token: s.access_token }).catch(() => {});
+    return json({ error: "That email is not on a building. To change your email, use the code or open the link in the browser where you asked for the change." }, 403);
   }
   const cookies = sessionCookies(s);
   // Keep the building that was open, when it is still one of theirs.
-  const who = String(s.user.email).toLowerCase();
-  const list = (await buildingsOf(env, who)) || [];
   const want = readCookies(request).smb_building;
   if (list.length && !list.some((b) => b.id === want) && !isSuperadmin(env, who)) cookies.push(buildingCookie(list[0].id));
   return json({ ok: true }, 200, cookies);
@@ -144,14 +156,15 @@ async function profile(env, request, body) {
   return json({ ok: true, member: { id: m.id, name: m.name, phone: m.phone } }, 200, cookies);
 }
 
-// The first half of changing an email: a code goes to the new address.
-// Only a login made with a code can do this, since an Access login is
-// tied to its own address.
+// Changing an email: a link and code go to the new address, and the new
+// address is remembered in a cookie until the link comes back to
+// /auth/verify or the code to /auth/email/verify. Only a login made by
+// email can do this.
 async function emailStart(env, request, body) {
   const ctx = await context(request, env);
   const cookies = ctx.id.setCookies;
   if (!ctx.id.email) return json({ error: "Not signed in." }, 401, cookies);
-  if (ctx.id.via !== "session") return json({ error: "Sign in with a code to change your email." }, 400, cookies);
+  if (ctx.id.via !== "session") return json({ error: "Sign in with an email link to change your email." }, 400, cookies);
   // SUPERADMIN_EMAILS names the platform admin, and would not follow.
   if (ctx.superadmin) return json({ error: "The platform admin's email is set on the Pages project." }, 400, cookies);
   const email = String(body.email || "").trim().toLowerCase();
@@ -163,29 +176,24 @@ async function emailStart(env, request, body) {
   if (taken.data === true) return json({ error: "That email is already in use." }, 400, cookies);
   await authFetch(env, "admin/users", { method: "POST", body: { email, email_confirm: true } }).catch(() => {});
   const sent = await authFetch(env, "otp", { method: "POST", body: { email, create_user: false } }).catch(() => null);
-  if (!sent || !sent.ok) return json({ error: "The code could not be sent. Try again in a minute." }, 502, cookies);
-  return json({ ok: true }, 200, cookies);
+  if (!sent || !sent.ok) return json({ error: "The email could not be sent. Try again in a minute." }, 502, cookies);
+  return json({ ok: true }, 200, cookies.concat(pendingEmailCookie(email)));
 }
 
-// The second half: the code proves the new address, the person's rows
-// move to it, and the session becomes the new address's.
-async function emailVerify(env, request, body) {
+// The code or link proved the new address. The old session must still be
+// here, so the change is made by the person who asked for it.
+async function finishEmailChange(env, request, s, email) {
   const ctx = await context(request, env);
-  if (!ctx.id.email) return json({ error: "Not signed in." }, 401, ctx.id.setCookies);
-  if (ctx.id.via !== "session" || ctx.superadmin) return json({ error: "Sign in with a code to change your email." }, 400, ctx.id.setCookies);
-  const email = String(body.email || "").trim().toLowerCase();
-  const code = String(body.code || "").replace(/\s+/g, "");
-  if (!EMAIL.test(email) || email === ctx.id.email || !/^\d{6,10}$/.test(code)) return json({ error: "Enter the code from the email." }, 400, ctx.id.setCookies);
-  const resp = await authFetch(env, "verify", { method: "POST", body: { type: "email", email, token: code } });
-  const s = resp.ok ? await resp.json().catch(() => null) : null;
-  if (!s || !s.access_token || !s.refresh_token || !s.user || String(s.user.email).toLowerCase() !== email) {
-    return json({ error: "That code is not right, or it has expired. Check it or ask for a new one." }, 401, ctx.id.setCookies);
+  const fail = (msg, status) => {
+    authFetch(env, "logout?scope=local", { method: "POST", token: s.access_token }).catch(() => {});
+    return json({ error: msg }, status, ctx.id.setCookies.concat(pendingEmailCookie("")));
+  };
+  if (!ctx.id.email || ctx.id.via !== "session" || ctx.superadmin || ctx.id.email === email) {
+    return fail("Enter the code, or open the link in the browser where you asked to change your email.", 400);
   }
   const moved = await rpc(env, "smb_change_email", { p_old: ctx.id.email, p_new: email });
-  if (moved.error || !moved.data) return json({ error: "The email could not be changed. Try again later." }, 503, ctx.id.setCookies);
-  if (!moved.data.ok) {
-    return json({ error: moved.data.reason === "taken" ? "That email is already in use." : "The email could not be changed." }, 400, ctx.id.setCookies);
-  }
+  if (moved.error || !moved.data) return fail("The email could not be changed. Try again later.", 503);
+  if (!moved.data.ok) return fail(moved.data.reason === "taken" ? "That email is already in use." : "The email could not be changed.", 400);
   // The old address's session ends here.
   const old = readCookies(request).smb_at;
   if (old) await authFetch(env, "logout?scope=local", { method: "POST", token: old }).catch(() => {});
@@ -195,7 +203,7 @@ async function emailVerify(env, request, body) {
   await sendMail(env, { to: [ctx.id.email], subject: "Your email was changed",
     html: "<p>The email for your Self-Managed Building login was changed to " + esc(email) +
       ". If you did not do this, tell your building's board.</p>" });
-  return json({ ok: true, email }, 200, sessionCookies(s));
+  return json({ ok: true, email }, 200, sessionCookies(s).concat(pendingEmailCookie("")));
 }
 
 async function requestAccess(env, request, body) {
@@ -224,6 +232,20 @@ async function requestAccess(env, request, body) {
     });
   }
   return json({ ok: true });
+}
+
+// The typed code from the email sent to the new address.
+async function emailVerify(env, request, body) {
+  if (!readCookies(request).smb_at) return json({ error: "Not signed in." }, 401);
+  const email = String(body.email || "").trim().toLowerCase();
+  const code = String(body.code || "").replace(/\s+/g, "");
+  if (!EMAIL.test(email) || !/^\d{6,10}$/.test(code)) return json({ error: "Enter the code from the email." }, 400);
+  const resp = await authFetch(env, "verify", { method: "POST", body: { type: "email", email, token: code } });
+  const s = resp.ok ? await resp.json().catch(() => null) : null;
+  if (!s || !s.access_token || !s.refresh_token || !s.user || String(s.user.email).toLowerCase() !== email) {
+    return json({ error: "That code is not right, or it has expired. Check it or ask for a new one." }, 401);
+  }
+  return finishEmailChange(env, request, s, email);
 }
 
 export async function onRequest({ request, env, params }) {

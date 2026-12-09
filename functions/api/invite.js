@@ -41,7 +41,7 @@ export function letter(site, d, inviter) {
   const as = d.kind === "board" ? " as a board member" : d.kind === "owner" ? (d.apartment ? " for Apt " + esc(d.apartment) : " as an owner") : " as a resident";
   return { subject: "Invitation to " + d.building,
     html: hello + "<p>" + from + " invited you to " + building + as + ". Sign in with this email address, " +
-      email + ", and a code will be sent to it.</p>" + link };
+      email + ", and a sign-in link and code will be sent to it.</p>" + link };
 }
 
 export async function onRequest({ request, env }) {

@@ -582,10 +582,7 @@ textarea.input { min-height: 80px; }
 .schedule-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 16px; }
 .schedule-head h3 { margin: 0; font-size: 18px; }
 .schedule-head .sub { margin: 4px 0 0; color: var(--text-soft); font-size: 15px; }
-.schedule-now {
-  background: var(--green-soft); border: 1px solid #a9d5b7; color: var(--green);
-  border-radius: 8px; padding: 10px 14px; margin: 14px 0; font-size: 16px;
-}
+.schedule-card > .table-wrap, .schedule-card > .link-none { margin-top: 14px; }
 .schedule-table { min-width: 320px; }
 .schedule-table tbody tr { cursor: default; }
 .schedule-table tr.slot-current td { background: var(--green-soft); font-weight: 700; }

@@ -35,7 +35,7 @@ function welcome(env, site, building, name, email) {
     to: [email],
     subject: building + " is set up on Self-Managed Building",
     html: "<p>Hello " + esc(name || "") + ",</p><p><b>" + esc(building) + "</b> is ready. Sign in with this email address, " +
-      esc(email) + ", and a code will be sent to it.</p>" +
+      esc(email) + ", and a sign-in link and code will be sent to it.</p>" +
       '<p><a href="' + site + '/login">Sign in to Self-Managed Building</a></p>',
   });
 }

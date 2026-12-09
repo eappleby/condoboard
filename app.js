@@ -1449,8 +1449,8 @@
   // ---------------- your account ----------------
   // Anyone on People changes their own name, phone and email here, from
   // the account menu. There are no passwords: a new email is proved with a
-  // code sent to it, the way a login is, and the page then reloads as the
-  // new address.
+  // link and code sent to it, the way a login is. The code is typed here,
+  // or the link opened in this browser, where start() finishes the change.
   function meEmailStep(n) {
     $("me-email-change").hidden = n !== 0 || !!(SESSION && SESSION.superadmin && !demoMode);
     $("me-email-step1").hidden = n !== 1;
@@ -1499,7 +1499,8 @@
     try {
       if (!confirming) {
         if (!demoMode) await post("/auth/email", { email });
-        $("me-email-sent").textContent = demoMode ? "Demo mode. Nothing is sent." : "Enter the code sent to " + email + ".";
+        $("me-email-sent").textContent = demoMode ? "Demo mode. Nothing is sent."
+          : "We emailed " + email + " a link and a code. Open the link in this browser, or enter the code here.";
         meEmailStep(2);
         $("me-email-code").focus();
       } else if (demoMode) {
@@ -1929,7 +1930,6 @@
     $("schedule-list").innerHTML = list.map((sc) => {
       const sort = scheduleSort(sc.id);
       const slots = slotsFor(sc.id);
-      const current = slots.find((s) => isCurrentSlot(s, today));
       const sortTh = (key, label) => '<th scope="col" data-sort="' + key + '" aria-sort="' +
         (sort.key === key ? (sort.dir > 0 ? "ascending" : "descending") : "none") +
         '"><button type="button">' + label + "</button></th>";
@@ -1941,10 +1941,6 @@
           "<td>" + esc(namesOf(s.id).join(", ")) +
             (s.description ? '<div class="sub">' + esc(s.description) + "</div>" : "") + "</td></tr>";
       }).join("");
-      const who = current
-        ? [apartment(current.responsible) ? "apartment " + apartment(current.responsible) : "",
-           andList(namesOf(current.id))].filter(Boolean).join(", ")
-        : "";
       const reminders = remindLabel(sc);
       return '<article class="schedule-card tone-green">' +
         '<div class="schedule-head">' +
@@ -1953,10 +1949,6 @@
           (reminders ? '<p class="sub">' + esc(reminders) + "</p>" : "") + "</div>" +
           '<button type="button" class="btn" data-schedule="' + sc.id + '">Edit</button>' +
         "</div>" +
-        (current
-          ? '<p class="schedule-now">Right now: <strong>' + esc(who || "not set") + "</strong>, " +
-            esc(slotPeriod(current)) + "</p>"
-          : "") +
         (slots.length
           ? '<div class="table-wrap"><table class="table schedule-table" data-sort-table="' + sc.id + '"><thead><tr>' +
             sortTh("period", "Period") + sortTh("apt", "Apartment") + sortTh("people", "People") +
@@ -3385,6 +3377,9 @@
   // Only the people tied to the apartment, as Evan asked. The banking
   // holder removes one with Remove, and adds anyone else from the select,
   // which says in grey where a person is tied now. Each change saves at once.
+  // The select lists, with a line between each group: the people whose
+  // apartment on People is this one, then people with no apartment, then
+  // everyone else by apartment number and name.
   function unitMembers(u) {
     const tied = peopleOfUnit(u.id).sort((a, b) => a.name.localeCompare(b.name));
     const mgr = isManager();
@@ -3392,12 +3387,24 @@
       esc(m.name) + "</div></div>" + (mgr ? '<button type="button" class="btn" data-unit-remove="' + m.id + '">Remove<span class="visually-hidden"> ' +
       esc(m.name) + "</span></button>" : "") + "</li>").join("") + "</ul>" : '<p class="none">Nobody is tied to this apartment yet.</p>';
     if (!mgr) return list;
-    const others = S.members.filter((m) => m.billing_unit_id !== u.id).sort((a, b) => a.name.localeCompare(b.name));
+    const here = apartment(u.apartment);
+    const tiedTo = (m) => (m.billing_unit_id ? unitById(m.billing_unit_id) : null);
+    const aptOf = (m) => apartment(m.apartment) || (tiedTo(m) ? apartment(tiedTo(m).apartment) || tiedTo(m).name : "");
+    const byName = (a, b) => a.name.localeCompare(b.name);
+    const others = S.members.filter((m) => m.billing_unit_id !== u.id);
+    const mine = others.filter((m) => here && apartment(m.apartment) === here).sort(byName);
+    const none = others.filter((m) => !mine.includes(m) && !aptOf(m)).sort(byName);
+    const rest = others.filter((m) => !mine.includes(m) && !none.includes(m))
+      .sort((a, b) => aptOf(a).localeCompare(aptOf(b), undefined, { numeric: true }) || byName(a, b));
+    const option = (m) => {
+      const other = tiedTo(m);
+      const note = other ? "now " + unitLabel(other) : apartment(m.apartment) && apartment(m.apartment) !== here ? "Apt " + apartment(m.apartment) : "";
+      return '<option value="' + m.id + '">' + esc(m.name) + (note ? " (" + esc(note) + ")" : "") + "</option>";
+    };
+    const groups = [mine, none, rest].filter((g) => g.length).map((g) => g.map(option).join(""));
     return list + (others.length ? '<form class="field-row unit-add" id="unit-add-form"><label class="field"><span>Add a member</span>' +
-      '<select class="input" id="unit-add">' + others.map((m) => {
-        const other = m.billing_unit_id ? unitById(m.billing_unit_id) : null;
-        return '<option value="' + m.id + '">' + esc(m.name) + (other ? " (now " + esc(unitLabel(other)) + ")" : "") + "</option>";
-      }).join("") + '</select></label><button type="submit" class="btn field-btn">Add</button></form>' : "");
+      '<select class="input" id="unit-add">' + groups.join("<hr>") +
+      '</select></label><button type="submit" class="btn field-btn">Add</button></form>' : "");
   }
   // The apartment's page names the bank, such as "Citibank checking x7890",
   // which Evan asked for. The Apartments table still says only On or Off.
@@ -4446,10 +4453,19 @@
     if (tsWidgets[box] !== undefined && window.turnstile) window.turnstile.reset(tsWidgets[box]);
   }
 
-  // The link in a sign-in email carries a one time token. It is taken out
-  // of the address at once and used only when the button is pressed, since
-  // mail scanners open links.
+  // The link in a sign-in email carries a one time token. start() takes
+  // it out of the address at once. Signed out, it is used only when the
+  // button is pressed, since mail scanners open links and are never signed
+  // in. Signed in, it is used at once: that is someone opening the link
+  // that finishes changing their email. linkMsg is what to tell them.
   let linkToken = null;
+  let linkMsg = null;
+  function takeLinkToken() {
+    const hash = new URLSearchParams(location.search).get("token_hash");
+    if (!hash) return;
+    linkToken = hash;
+    try { history.replaceState(null, "", "/login"); } catch (e) { /* file:// */ }
+  }
   function showPublic(which) {
     document.body.classList.add("signed-out");
     $("public").hidden = false;
@@ -4463,11 +4479,6 @@
     if (which === "request") { showTurnstile("rq-ts", "request"); $("rq-building").focus(); return; }
     if (which !== "login") return;
     showTurnstile("login-ts", "login");
-    const q = new URLSearchParams(location.search);
-    if (q.get("token_hash")) {
-      linkToken = q.get("token_hash");
-      try { history.replaceState(null, "", "/login"); } catch (e) { /* file:// */ }
-    }
     loginStep(linkToken ? "link" : "email");
   }
   // Which signed out page an address is. Anything else is a link into the
@@ -4496,7 +4507,7 @@
     try {
       const turnstile = await turnstileAnswer("login-ts");
       try { await post("/auth/start", { email, turnstile }); } finally { resetTurnstile("login-ts"); }
-      $("login-sent").textContent = "If " + email + " is on a building, a code is on its way. It can take a minute.";
+      $("login-sent").textContent = "If " + email + " is on a building, an email is on its way with a sign-in link and a code. Open the link, or enter the code here.";
       $("login-code").value = "";
       loginStep("code");
     } catch (err) { formMsg("login-msg", err.message, true); }
@@ -4993,11 +5004,24 @@
         role: { board: !off, reader: off, owner: as === "owner" } };
       if (PUBLIC_PATHS.includes(firstPath())) { showPublic(publicPage()); return; }
     } else {
+      takeLinkToken();
       let resp = null, me = null;
-      try {
-        resp = await fetch("/auth/me", { headers: { Accept: "application/json" } });
-        me = await resp.json().catch(() => null);
-      } catch (e) { /* handled below */ }
+      const whoIsIn = async () => {
+        resp = null; me = null;
+        try {
+          resp = await fetch("/auth/me", { headers: { Accept: "application/json" } });
+          me = await resp.json().catch(() => null);
+        } catch (e) { /* handled below */ }
+      };
+      await whoIsIn();
+      if (resp && resp.ok && me && linkToken) {
+        try {
+          const r = await post("/auth/verify", { token_hash: linkToken });
+          if (r && r.email) linkMsg = ["Your email is now " + r.email + ".", false];
+          await whoIsIn();
+        } catch (err) { linkMsg = [err.message, true]; }
+        linkToken = null;
+      }
       // Nobody is signed in. A link into the site, such as one from an
       // email, asks for the login and keeps its address for afterwards.
       if (resp && resp.status === 401) { TURNSTILE = (me && me.turnstile) || null; showPublic(publicPage()); return; }
@@ -5007,6 +5031,7 @@
       }
       SESSION = me;
       if (PUBLIC_PATHS.includes(firstPath())) setAddress("");
+      if (linkMsg) { const [text, bad] = linkMsg; setTimeout(() => toast(text, bad), 0); }
     }
     applySession();
     const role = SESSION.role || {};

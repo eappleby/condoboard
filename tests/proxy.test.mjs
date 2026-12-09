@@ -69,7 +69,7 @@ before(async () => {
         return Response.json({ access_token: sessionToken(email), refresh_token: "rt-new", user: tokens[Object.keys(tokens).at(-1)] });
       }
       if (path === "verify") {
-        const fresh = body.email === "ali.new@x.com" && body.token === "654321";
+        const fresh = body.token_hash === "newhashnewhashnewhash" || (body.email === "ali.new@x.com" && body.token === "654321");
         const good = fresh || body.token_hash === "hashhashhashhashhash" || (body.email === "mitch@x.com" && body.token === "123456");
         if (!good) return new Response("{}", { status: 403 });
         const at = sessionToken(fresh ? "ali.new@x.com" : "mitch@x.com");
@@ -496,7 +496,7 @@ async function authCall(route, { method = "POST", body, cookies = {}, headers = 
   return [res.status, await res.json(), res.headers.getSetCookie()];
 }
 
-test("a code is sent only to an email on a building, and the answer never says which", async () => {
+test("a link is sent only to an email on a building, and the answer never says which", async () => {
   assert.deepEqual((await authCall("start", { body: { email: " Mitch@X.com " } })).slice(0, 2), [200, { ok: true }]);
   assert.deepEqual(authCalls.map((c) => [c.path, c.body.email, c.bearer]), [["admin/users", "mitch@x.com", "service-key"], ["otp", "mitch@x.com", "service-key"]]);
   assert.equal(authCalls[1].body.create_user, false);
@@ -504,25 +504,31 @@ test("a code is sent only to an email on a building, and the answer never says w
   assert.deepEqual((await authCall("start", { body: { email: "stranger@x.com" } })).slice(0, 2), [200, { ok: true }]);
   assert.equal(authCalls.length, 0, "nothing is sent to a stranger");
   assert.equal((await authCall("start", { body: { email: "nonsense" } }))[0], 400);
-  // A superadmin is on no People tab and still gets a code.
+  // A superadmin is on no People tab and still gets a link.
   await authCall("start", { body: { email: "boss@x.com" }, e: { ...env, SUPERADMIN_EMAILS: "boss@x.com" } });
   assert.equal(authCalls.at(-1).path, "otp");
   assert.equal((await authCall("start", { body: { email: "mitch@x.com" }, headers: { Origin: "https://evil.test" } }))[0], 403);
 });
 
-test("the right code or link signs in, with HttpOnly cookies", async () => {
+test("the code or the link signs in, with HttpOnly cookies, and only an email on a building", async () => {
+  assert.equal((await authCall("verify", { body: { token_hash: "wrongwrongwrongwrong" } }))[0], 401);
   assert.equal((await authCall("verify", { body: { email: "mitch@x.com", code: "000000" } }))[0], 401);
   assert.equal((await authCall("verify", { body: { email: "mitch@x.com", code: "12" } }))[0], 400);
   let [status, body, set] = await authCall("verify", { body: { email: "Mitch@x.com", code: " 123 456 " } });
   assert.deepEqual([status, body], [200, { ok: true }]);
+  assert.deepEqual(authCalls.at(-1).body, { type: "email", email: "mitch@x.com", token: "123456" });
+  [status, body, set] = await authCall("verify", { body: { token_hash: "hashhashhashhashhash" } });
+  assert.deepEqual([status, body], [200, { ok: true }]);
   assert.match(set[0], /^smb_at=.+HttpOnly$/);
   assert.match(set[1], /^smb_rt=rt-1; .*HttpOnly$/);
   assert.match(set[2], new RegExp("^smb_building=" + B1 + "; "));
-  assert.deepEqual(authCalls.at(-1).body, { type: "email", email: "mitch@x.com", token: "123456" });
-  [status, body, set] = await authCall("verify", { body: { token_hash: "hashhashhashhashhash" } });
-  assert.equal(status, 200);
   assert.deepEqual(authCalls.at(-1).body, { type: "email", token_hash: "hashhashhashhashhash" });
   assert.equal((await authCall("verify", { body: { token_hash: "nope<script>" } }))[0], 400);
+  // A new address's link opened without the change pending signs nobody in.
+  const [s2, r2, c2] = await authCall("verify", { body: { token_hash: "newhashnewhashnewhash" } });
+  assert.equal(s2, 403);
+  assert.match(r2.error, /not on a building/);
+  assert.equal(c2.length, 0);
 });
 
 test("me says who is signed in, and signing out ends it", async () => {
@@ -700,7 +706,7 @@ test("a person changes their own name and phone, in the building that is open", 
   assert.equal((await authCall("profile", { body: { name: "X" }, cookies: { smb_at: sessionToken("stranger@x.com") } }))[0], 403);
 });
 
-test("a new email is proved with a code before the person moves to it", async () => {
+test("a new email is proved with its code, or its link opened where the change was asked for", async () => {
   const at = sessionToken("ali@x.com");
   const as = (route, body, cookies = { smb_at: at }) => authCall(route, { body, cookies });
   assert.equal((await as("email", { email: "nope" }))[0], 400);
@@ -708,18 +714,35 @@ test("a new email is proved with a code before the person moves to it", async ()
   assert.match((await as("email", { email: "evan@x.com" }))[1].error, /already in use/);
   assert.equal((await as("email", { email: "ali.new@x.com" }, {}))[0], 401);
   assert.equal(authCalls.filter((c) => c.path === "otp").length, 0);
-  assert.equal((await as("email", { email: " Ali.New@x.com " }))[0], 200);
+  const [s1, , c1] = await as("email", { email: " Ali.New@x.com " });
+  assert.equal(s1, 200);
   assert.deepEqual(authCalls.filter((c) => c.path === "otp").map((c) => c.body), [{ email: "ali.new@x.com", create_user: false }]);
-  assert.equal(moved.length, 0, "nothing moves until the code comes back");
+  const pending = c1.find((c) => c.startsWith("smb_new_email="));
+  assert.match(pending, /^smb_new_email=ali\.new%40x\.com; .*Max-Age=3600.*HttpOnly$/);
+  assert.equal(moved.length, 0, "nothing moves until the link comes back");
 
-  assert.equal((await as("email/verify", { email: "ali.new@x.com", code: "000000" }))[0], 401);
+  // The link in another browser: the change is pending there, but nobody is signed in.
+  let [status, r, set] = await as("verify", { token_hash: "newhashnewhashnewhash" }, { smb_new_email: "ali.new%40x.com" });
+  assert.equal(status, 400);
+  assert.match(r.error, /same browser|browser where/);
   assert.equal(moved.length, 0);
-  const [status, r, set] = await as("email/verify", { email: "ali.new@x.com", code: "654321" });
+  assert.ok(set.some((c) => /^smb_new_email=; /.test(c)), "the pending change is dropped");
+
+  [status, r, set] = await as("verify", { token_hash: "newhashnewhashnewhash" }, { smb_at: at, smb_new_email: "ali.new%40x.com" });
   assert.deepEqual([status, r.email], [200, "ali.new@x.com"]);
   assert.deepEqual(moved, [{ p_old: "ali@x.com", p_new: "ali.new@x.com" }]);
   assert.ok(set.some((c) => /^smb_at=/.test(c) && /HttpOnly/.test(c)), "the session becomes the new address's");
+  assert.ok(set.some((c) => /^smb_new_email=; /.test(c)), "and nothing is left pending");
   assert.ok(authCalls.some((c) => c.path === "logout?scope=local" && c.bearer === at), "and the old one ends");
   assert.deepEqual(mails.at(-1).to, ["ali@x.com"], "the old address is told");
+  // Or the code, typed in Your account.
+  moved.length = 0;
+  assert.equal((await as("email/verify", { email: "ali.new@x.com", code: "654321" }, {}))[0], 401);
+  assert.equal((await as("email/verify", { email: "ali.new@x.com", code: "000000" }))[0], 401);
+  assert.equal(moved.length, 0);
+  [status, r] = await as("email/verify", { email: "ali.new@x.com", code: "654321" });
+  assert.deepEqual([status, r.email], [200, "ali.new@x.com"]);
+  assert.deepEqual(moved, [{ p_old: "ali@x.com", p_new: "ali.new@x.com" }]);
   // The platform admin's address is a setting, so it does not change here.
   const boss = { ...env, SUPERADMIN_EMAILS: "evan@x.com" };
   assert.equal((await authCall("email", { body: { email: "e2@x.com" }, cookies: { smb_at: sessionToken("evan@x.com") }, e: boss }))[0], 400);
@@ -735,7 +758,7 @@ test("the bot check is off until both its keys are set, and a signed out page le
   assert.equal(checks.length, 0, "nothing is asked of Cloudflare while it is off");
 });
 
-test("with the check on, a code is sent only after Cloudflare passes an answer made for Sign in", async () => {
+test("with the check on, a link is sent only after Cloudflare passes an answer made for Sign in", async () => {
   const start = (turnstile, headers) => authCall("start", { body: { email: "mitch@x.com", turnstile }, headers, e: TS });
   for (const bad of [undefined, "", "bad:login", "good:request", "x".repeat(3000)]) {
     const [status, r] = await start(bad);

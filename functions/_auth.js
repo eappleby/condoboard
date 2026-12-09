@@ -1,6 +1,6 @@
 // Self-Managed Building. Who is asking.
 //
-// Supabase Auth proves an email with a code it sends there, and keeps the
+// Supabase Auth proves an email with a link or code it sends there, and keeps the
 // session. Its two tokens live in HttpOnly cookies set by /auth, so page
 // scripts never see them:
 //
@@ -61,6 +61,10 @@ export function clearCookies() {
   return [cookie("smb_at", "", 0), cookie("smb_rt", "", 0), cookie("smb_building", "", 0, false)];
 }
 export function buildingCookie(id) { return cookie("smb_building", id, MONTH, false); }
+// The new address someone asked to change their email to, until its link comes back.
+export function pendingEmailCookie(email) {
+  return email ? cookie("smb_new_email", encodeURIComponent(email), 3600) : cookie("smb_new_email", "", 0);
+}
 
 /** A request to Supabase Auth. With a token it speaks for that user, without one for the service. */
 export function authFetch(env, path, { method = "GET", body, token } = {}) {

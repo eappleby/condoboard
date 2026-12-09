@@ -93,21 +93,27 @@ login in place of Cloudflare Access, and for an open source or free login
 that is secure. Supabase Auth is the login. The rest is this:
 
 * **Supabase Auth proves the email.** `functions/auth/[[route]].js` calls
-  its REST API from the server: `/auth/start` sends a code, `/auth/verify`
-  checks a typed code or the emailed link's `token_hash`, `/auth/logout`
-  ends the session. The two tokens it returns live in HttpOnly cookies,
+  its REST API from the server: `/auth/start` sends one email with a link
+  and a code, `/auth/verify` checks a typed code or the link's
+  `token_hash`, `/auth/logout` ends the session. The two tokens it returns live in HttpOnly cookies,
   `smb_at` and `smb_rt`, set by `functions/_auth.js`, so page scripts never
   hold them. `identify()` asks Supabase Auth whether the access token is
   good, keeps the answer a minute, and swaps the refresh token for a new
   pair when the access token has run out, once per token however many
   requests arrive together.
-* **Only known emails get a code.** `/auth/start` asks `smb_may_sign_in()`,
+* **Only known emails get a sign-in email.** `/auth/start` asks `smb_may_sign_in()`,
   which is true for any email on a building's People, or the email is a
   superadmin. Then it adds the user to Supabase Auth with the
-  admin API and asks for the code with `create_user: false`. Public sign
-  ups are off in Supabase. The answer is the same for every email. A link
-  in an email is never enough: `/login?token_hash=` shows a button, because
-  mail scanners open links, and the token is taken out of the address.
+  admin API and asks for the email with `create_user: false`. Public sign
+  ups are off in Supabase. The answer is the same for every email. The
+  email, the Sign in page and Your account all say the link and the code
+  both work, which Evan asked for on 2026-12-09 after trying the link
+  alone. Signed out, `/login?token_hash=` shows a Finish signing in
+  button, because mail scanners open links and are never signed in.
+  `takeLinkToken()` takes the token out of the address at once. Signed in,
+  `start()` posts the token without a button, since that is someone
+  finishing an email change. `/auth/verify` also refuses, and signs back
+  out, a login for an address on no building.
 * **A Supabase login alone opens nothing.** `context()` in
   `functions/_role.js` works out the building: the `smb_building` cookie
   when it names one of the person's buildings from `smb_buildings_of()`,
@@ -148,10 +154,15 @@ that is secure. Supabase Auth is the login. The rest is this:
   not change.
 * **A person's own details.** `/auth/profile` saves the name and phone
   through `smb_update_self()`, by the login's email in the open building.
-  `/auth/email` sends a Supabase Auth code to a new address that
-  `smb_email_taken()` says is free, and `/auth/email/verify` checks it the
-  way a login is checked, then calls `smb_change_email()`, which moves
-  every People row with the old address, in every building. The session
+  `/auth/email` sends the sign-in email to a new address that
+  `smb_email_taken()` says is free, and sets the HttpOnly `smb_new_email`
+  cookie for an hour. The code typed in Your account goes to
+  `/auth/email/verify`. The link, when it comes back to `/auth/verify` in
+  the same browser as that cookie, with the old session still there, does
+  the same. Both call `finishEmailChange()`, which calls
+  `smb_change_email()`, which moves every People row with the old address,
+  in every building. A link opened anywhere else is refused and the
+  pending change dropped. The session
   becomes the new address's, the old one is signed out and emailed. Evan
   asked for "update password" too: there are none, and he has been told.
   A superadmin's address is `SUPERADMIN_EMAILS`, so it is refused here, as
@@ -556,7 +567,10 @@ Invoices and Totals. Evan asked for it on 2026-12-02 in place of the
 apartment dialog. Members lists only the people tied to the apartment, as
 Evan asked. The banking holder has Remove on each and an Add a member
 select of everyone else, naming where a person is tied now as
-"(now Apt 1)", and each change saves at once through `tieMember()`. People are added and edited on the People tab: Evan
+"(now Apt 1)", and each change saves at once. The select lists the people
+whose People apartment is this one, then people with no apartment, then
+everyone else by apartment number and name, with an `<hr>` between groups,
+as Evan asked. Firefox draws no line there, which is harmless through `tieMember()`. People are added and edited on the People tab: Evan
 removed Add a person and Edit from the apartment, so do not bring them
 back. Bank account says whether autopay is on and whether a bank is
 linked, never which. Totals is invoiced and paid by year. `unitPage` and
@@ -707,7 +721,7 @@ service key. Secrets: `CLOUDMAILIN_USERNAME`,
 through a CloudMailin account for selfmanagedbuilding.com, by Evan's
 choice, so replies to any building's email reach him. Its SMTP username
 and password are the API's username and key, and Supabase Auth sends the
-sign-in codes through the same account over SMTP. `DEFAULT_FROM` in both
+sign-in emails through the same account over SMTP. `DEFAULT_FROM` in both
 functions is still the old 372 address and only applies when
 `FROM_EMAIL` is unset.
 
@@ -1051,8 +1065,8 @@ when the building's switch and the item's own are both on.
 
 Your account, `#me-modal`, opens from the account menu for anyone with a
 People row: name and phone through `/auth/profile`, and Change email,
-which asks for the new address, then the code, then reloads the page as
-the new address. A superadmin has no Change email.
+which asks for the new address, then for the code, or for the link to be
+opened in the same browser. The page then opens as the new address. A superadmin has no Change email.
 
 Demo mode shows both with `?as=owner` and `?as=resident`. The sample owner
 is the President, so some rows have Done, and the sample resident is on
@@ -1126,6 +1140,10 @@ with an Emails box that is the inverse of `muted`. The schedule itself has
 `remind_days`, weekdays 0 for Sunday to 6, and `remind_hour`, New York
 time, edited as day chips and a Time select in its dialog. The trash
 started at Tuesday and Friday, 7AM.
+
+On the Schedules tab each schedule's table marks the row covering today
+with a Now badge. Evan removed the "Right now" line above the table on
+2026-12-09, so do not bring it back.
 
 `slotEditor` keeps the rows as drafts with their ranges and people and the
 ids removed from each, and the schedule form saves slots, then ranges, then
@@ -1207,7 +1225,7 @@ README.md, "Testing on your own computer", runs the real thing locally:
 port 8788, with `.dev.vars` and `supabase/functions/.env` made from the
 local stack's keys, both ignored by git. `supabase/config.toml` holds the
 local login settings for that: Site URL `http://localhost:8788`, an 8
-digit code that lasts ten minutes, sign ups off, and the Magic Link
+digit code and link that last ten minutes, sign ups off, and the Magic Link
 template from `supabase/templates/sign-in-email.html`. A push to main
 skips the `[auth]` section on the live project, and nothing runs `supabase
 config push`, so these never reach it. Do not add a `[remotes]` block
@@ -1233,7 +1251,9 @@ one's run, people and invoices never touching the other's.
 functions and checks the proxy, `/auth` and `/api/admin`: the building
 token and its signature, what each role reaches, a cookie naming someone
 else's building, superadmins, a paused building, the session refresh, the
-Access login during the change, who is sent a code, the waitlist and its
+Access login during the change, who is sent a sign-in email, a login
+refused for an address on no building, the email change by code or by the
+link in the browser that asked, the waitlist and its
 hidden field, stored passwords: sealed on the way in, readable by the
 building's board, refused to a superadmin looking in, shut without the key,
 invitations: who may send one, the three kinds, the escaped email, no
