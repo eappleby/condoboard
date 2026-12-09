@@ -623,12 +623,16 @@ third argument that keeps such a message up until the next toast. `billAction()`
 page and in the invoice dialog. Coming back from Stripe, `finishReturn()` opens Account
 after a bank was linked, so autopay shows, and Invoices after a payment. An owner
 who is not on the board only ever gets the second. A board member tied to
-an apartment gets Board member and Apartment owner in the account menu,
-where Evan asked for the switch to live: `setOwnerView()` flips `viewAs`,
-and `ownerView()` makes the Billing page their apartment. The menu and
-search stay, since Evan asked on 2026-12-09 for owners to have both, so
-the switch only changes Billing. Choosing Board member goes back to the
-tab they left. The address reads `/mine`
+an apartment has Billing as a group in the menu, All apartments
+(`data-tab="billing"`) and Your apartment (`data-tab="mine"`), since Evan
+asked on 2026-12-09 to stop switching between Board member and Apartment
+owner in the account menu. Everyone else has the single `.tab-billing-one`
+entry, and `renderBilling()` hides whichever does not apply. Pressing
+Your apartment calls `setOwnerView(true)`, which sets `viewAs` and shows
+the Billing view, where `ownerView()` makes the page their apartment.
+Pressing All apartments, or any address but `/mine`, sets it back.
+`showView()` marks `mine` as the open page while the Billing view shows
+their apartment. The address reads `/mine`
 there. `route()` opens it, and leaves
 it for any other address. Stripe sends people back to `/mine`, and the
 emails to owners link to it, while the emails to the board link to
@@ -805,8 +809,9 @@ since the status words say when and the dialog has Done.
 
 A fixed menu down the left, `#sidenav`, with the page beside it in
 `#shell`. The menu's top shows the building's name over the product's. Its
-pages are Home, then the Tasks group (Responsibilities, Schedules), Billing,
-the Directory group (People, Vendors), the Building group (Fixtures,
+pages are Home, Billing (a group of All apartments and Your apartment for
+a board member who owns), then the Tasks group (Responsibilities,
+Schedules), the Directory group (People, Vendors), the Building group (Fixtures,
 Accounts) and the Settings group (Notifications, and Admin for a
 superadmin). Evan asked on 2026-12-09 for headings and pages to be told
 apart and for the groups to stay closed until opened. A group is a
@@ -836,6 +841,19 @@ menu so only pages this person can open are offered, with `PAGE_WORDS`
 for other words that find them, then Billing's and Admin's sub-pages and
 Your account, which opens its dialog. A page comes before a record that
 matches as well. A superadmin with no building has no search box.
+
+Sign in and Request access carry Cloudflare Turnstile, which Evan asked
+for on 2026-12-09. `functions/_turnstile.js` is off until both
+`TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` are set, and then
+`/auth/start` and `/auth/request` refuse an answer that Cloudflare does not
+pass, one made for the other form (`action` is `login` or `request`), or
+any answer when Cloudflare cannot be reached. `/auth/me` hands a signed out
+page the site key, and `showTurnstile()` loads Cloudflare's script only
+then and draws the check in `#login-ts` and `#rq-ts`, in `interaction-only`
+mode so it takes no room unless Cloudflare asks the person something.
+`turnstileAnswer()` waits up to ten seconds for an answer, and
+`resetTurnstile()` asks for a fresh one after each send, since each is
+good once. The code step and the emailed link need no check.
 
 Signed out, the site is three pages drawn by `showPublic()`: the homepage
 at `/`, which is one line, a Request access button and
@@ -1247,8 +1265,8 @@ Billing tab as the banking holder, as
 address, add, edit, void and record a payment on an
 invoice, a repeating charge and its amounts, who can sign in for an
 apartment and adding a person there, the settings confirmations, the
-account menu by mouse and by keyboard, its switch to the owner's view and
-back, `/mine`, pay by bank and by card, autopay on and off, the owner's
+account menu by mouse and by keyboard, the Billing group's two entries,
+`/mine`, pay by bank and by card, autopay on and off, the owner's
 four tabs by mouse, keyboard and address, the invoice dialog, sorting,
 the CSV download, owners and billing contact), document
 reorder and rename round trips,

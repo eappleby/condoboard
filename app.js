@@ -2283,28 +2283,25 @@
   // An owner who is not on the board sees their own apartment and nothing
   // else. The proxy enforces that. This only decides what to draw.
   const ownerMode = () => !!(ME && ME.role === "owner");
-  // A board member tied to an apartment can switch to exactly what an
-  // owner sees, from the account menu at the right of the top bar. The
-  // address reads #mine while they are there, which the billing emails link
-  // to. Switching back returns to the tab they left.
+  // A board member tied to an apartment has Billing as a group in the
+  // menu, as Evan asked on 2026-12-09: All apartments is the building's
+  // billing and Your apartment is exactly what an owner sees. The address
+  // reads /mine there, which the billing emails link to.
   let viewAs = "board";
-  let currentView = "dashboard", boardView = "dashboard";
+  let currentView = "dashboard";
   const canSwitch = () => !!(ME && ME.role === "board" && ME.unit);
   const ownerView = () => ownerMode() || (viewAs === "owner" && canSwitch());
   function setOwnerView(on) {
     const want = !!on && canSwitch();
-    if (want === (viewAs === "owner")) return;
-    if (want) boardView = currentView;
-    viewAs = want ? "owner" : "board";
-    renderBilling();
-    showView(want ? "billing" : boardView);
+    if (want !== (viewAs === "owner")) { viewAs = want ? "owner" : "board"; renderBilling(); }
+    showView("billing");
     window.scrollTo(0, 0);
   }
 
   // ---------------- account menu ----------------
   // The signed in person's picture, from Gravatar, over their initials. It
-  // opens a menu with the two views, for someone who has both, the
-  // person's other buildings, Admin for a superadmin, and Sign out.
+  // opens a menu with the person's other buildings, Your account, Admin for
+  // a superadmin, and Sign out.
   function initials(name) {
     const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
     return ((parts[0] || "").charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : "")).toUpperCase();
@@ -2321,7 +2318,7 @@
   const PERSON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><circle cx="12" cy="8.5" r="4" ' +
     'fill="currentColor"/><path d="M4 20.5c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z" fill="currentColor"/></svg>';
   function renderUserMenu() {
-    const signOut = !demoMode && !!SESSION, both = canSwitch();
+    const signOut = !demoMode && !!SESSION;
     const others = SESSION ? (SESSION.buildings || []) : [];
     const here = SESSION && SESSION.building ? SESSION.building.id : null;
     // The buildings to choose from. A superadmin's open building is listed
@@ -2330,7 +2327,7 @@
     if (here && !list.some((b) => b.id === here)) list.unshift(SESSION.building);
     const admin = !!(SESSION && SESSION.superadmin);
     const me = !!myId() || demoMode;
-    $("user-menu-wrap").hidden = !(signOut || both || admin || me);
+    $("user-menu-wrap").hidden = !(signOut || admin || me);
     const who = whoAmI();
     const hash = gravatar.get(emailKey(who));
     const letters = initials(who.name || who.email);
@@ -2338,15 +2335,11 @@
       (hash && !noGravatar.has(hash) ? '<img src="https://gravatar.com/avatar/' + hash + '?s=128&d=404" data-h="' + hash +
         '" alt="" referrerpolicy="no-referrer">' : "") + "</span>";
     $("user-btn").setAttribute("aria-label", who.name ? "Account menu, " + who.name : "Account menu");
-    const mine = ownerView();
-    const view = (as, label) => '<button type="button" class="user-item" role="menuitemradio" data-view-as="' + as +
-      '" aria-checked="' + ((as === "owner") === mine) + '">' + TICK + label + "</button>";
     const sep = '<div class="user-sep" role="separator"></div>';
     $("user-menu").innerHTML =
       // The name only: everyone knows their own email.
       (who.name || who.email ? '<div class="user-who"><div class="user-name">' + esc(who.name || who.email) + "</div></div>" : "") +
-      (both ? view("board", "Board member") + view("owner", "Apartment owner") : "") +
-      (list.length > 1 ? (both ? sep : "") + list.map((b) => '<button type="button" class="user-item" role="menuitemradio" data-building="' +
+      (list.length > 1 ? list.map((b) => '<button type="button" class="user-item" role="menuitemradio" data-building="' +
         esc(b.id) + '" aria-checked="' + (b.id === here) + '">' + TICK + esc(b.name) + "</button>").join("") : "") +
       (me ? sep + '<button type="button" class="user-item" role="menuitem" data-account>Your account</button>' : "") +
       (admin ? (me ? "" : sep) + '<a class="user-item" role="menuitem" href="/admin" data-route>Admin</a>' : "") +
@@ -2371,11 +2364,7 @@
     const other = e.target.closest("[data-building]");
     if (other) { closeUserMenu(true); openBuilding(other.dataset.building); return; }
     if (e.target.closest("a[data-route]")) { closeUserMenu(false); return; }
-    if (e.target.closest("[data-account]")) { closeUserMenu(true); openMeModal(); return; }
-    const b = e.target.closest("[data-view-as]");
-    if (!b) return;
-    closeUserMenu(true);
-    setOwnerView(b.dataset.viewAs === "owner");
+    if (e.target.closest("[data-account]")) { closeUserMenu(true); openMeModal(); }
   });
   // Arrow keys move through the menu, Escape closes it and hands focus back,
   // and Tab or a click anywhere else closes it. It does not close on losing
@@ -3284,6 +3273,10 @@
     // A resident who owns nothing has no Billing page.
     const shut = !billingAvailable || (reader() && !ownerMode());
     document.querySelectorAll('.tab[data-tab="billing"]').forEach((t) => { t.hidden = shut; });
+    // One Billing entry, or a Billing group for a board member who owns.
+    const both = !shut && canSwitch();
+    document.querySelectorAll(".tab-billing-one").forEach((t) => { t.hidden = shut || both; });
+    document.querySelectorAll('.nav-group[data-group="billing"] .tab').forEach((t) => { t.hidden = !both; });
     syncNavGroups();
     if (shut) return;
     document.body.classList.toggle("is-manager", isManager());
@@ -4164,16 +4157,18 @@
   const VIEWS = ["dashboard", "tasks", "vendors", "accounts", "billing", "board", "fixtures", "schedules", "notifications", "admin"];
 
   // The tabs appear twice, once in the left menu and once in the phone's
-  // menu, so both copies are kept in step.
+  // menu, so both copies are kept in step. A board member's own apartment
+  // is the Billing view with its own menu entry, "mine".
   function showView(name) {
     currentView = name;
+    const key = name === "billing" && canSwitch() && ownerView() ? "mine" : name;
     document.querySelectorAll(".tab").forEach((t) => {
-      const on = t.dataset.tab === name;
+      const on = t.dataset.tab === key;
       t.classList.toggle("active", on);
       if (on) t.setAttribute("aria-current", "page");
       else t.removeAttribute("aria-current");
     });
-    const group = document.querySelector('.tab[data-tab="' + name + '"]');
+    const group = document.querySelector('.tab[data-tab="' + key + '"]:not([hidden])');
     if (group && group.closest(".nav-group")) setNavGroup(group.closest(".nav-group").dataset.group, true);
     syncNavGroups();
     VIEWS.forEach((v) => { $("view-" + v).hidden = v !== name; });
@@ -4289,8 +4284,14 @@
 
   document.querySelectorAll(".tab").forEach((tab) =>
     tab.addEventListener("click", () => {
-      // The Billing tab goes back to the list from an apartment's page.
-      if (tab.dataset.tab === "billing") { invoicePage = null; chargePage = null; chargeEdit = false; closeUnitPage(); renderBilling(); }
+      if (tab.dataset.tab === "mine") { setOwnerView(true); closeSidebar(); return; }
+      // The Billing tab goes back to the list from an apartment's page,
+      // and from a board member's own apartment to the building's.
+      if (tab.dataset.tab === "billing") {
+        invoicePage = null; chargePage = null; chargeEdit = false; closeUnitPage();
+        if (viewAs === "owner") viewAs = "board";
+        renderBilling();
+      }
       showView(tab.dataset.tab);
       closeSidebar();
       window.scrollTo(0, 0);
@@ -4404,6 +4405,47 @@
     el.hidden = !text;
     el.classList.toggle("err", !!isErr);
   }
+  // ---------------- bot check ----------------
+  // Cloudflare Turnstile on Sign in and Request access, once its keys are
+  // set (functions/_turnstile.js). /auth/me names the site key to a signed
+  // out page. The check shows only when Cloudflare wants something from the
+  // person, and each answer is good for one send.
+  let TURNSTILE = null, tsScript = null;
+  const tsWidgets = {};
+  function loadTurnstile() {
+    if (!tsScript) {
+      tsScript = new Promise((resolve, reject) => {
+        const el = document.createElement("script");
+        el.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+        el.async = true;
+        el.onload = resolve;
+        el.onerror = reject;
+        document.head.appendChild(el);
+      });
+    }
+    return tsScript;
+  }
+  async function showTurnstile(box, action) {
+    if (!TURNSTILE || tsWidgets[box] !== undefined) return;
+    try { await loadTurnstile(); } catch (e) { return; }
+    tsWidgets[box] = window.turnstile.render("#" + box, { sitekey: TURNSTILE, action, appearance: "interaction-only", theme: "light" });
+  }
+  // The form's answer, waiting up to ten seconds for one. Null while the
+  // check is off. An empty answer is refused by the server with its reason.
+  async function turnstileAnswer(box) {
+    if (!TURNSTILE) return null;
+    for (let i = 0; i < 40; i++) {
+      const id = tsWidgets[box];
+      const answer = id !== undefined && window.turnstile ? window.turnstile.getResponse(id) : "";
+      if (answer) return answer;
+      await new Promise((r) => setTimeout(r, 250));
+    }
+    return "";
+  }
+  function resetTurnstile(box) {
+    if (tsWidgets[box] !== undefined && window.turnstile) window.turnstile.reset(tsWidgets[box]);
+  }
+
   // The link in a sign-in email carries a one time token. It is taken out
   // of the address at once and used only when the button is pressed, since
   // mail scanners open links.
@@ -4418,8 +4460,9 @@
     $("pub-signin").hidden = which === "login";
     document.title = (which === "request" ? "Request access | " : which === "login" ? "Sign in | " : "") + PRODUCT;
     doneLoading();
-    if (which === "request") { $("rq-building").focus(); return; }
+    if (which === "request") { showTurnstile("rq-ts", "request"); $("rq-building").focus(); return; }
     if (which !== "login") return;
+    showTurnstile("login-ts", "login");
     const q = new URLSearchParams(location.search);
     if (q.get("token_hash")) {
       linkToken = q.get("token_hash");
@@ -4451,7 +4494,8 @@
     if (demoMode) { formMsg("login-msg", "Demo mode. Nothing is sent."); return; }
     $("login-send").disabled = true;
     try {
-      await post("/auth/start", { email });
+      const turnstile = await turnstileAnswer("login-ts");
+      try { await post("/auth/start", { email, turnstile }); } finally { resetTurnstile("login-ts"); }
       $("login-sent").textContent = "If " + email + " is on a building, a code is on its way. It can take a minute.";
       $("login-code").value = "";
       loginStep("code");
@@ -4484,8 +4528,11 @@
     $("rq-send").disabled = true;
     try {
       if (!demoMode) {
-        await post("/auth/request", { building: $("rq-building").value, address: $("rq-address").value, units: $("rq-units").value || null,
-          name: $("rq-name").value, email, note: $("rq-note").value, website: $("rq-website").value });
+        const turnstile = await turnstileAnswer("rq-ts");
+        try {
+          await post("/auth/request", { building: $("rq-building").value, address: $("rq-address").value, units: $("rq-units").value || null,
+            name: $("rq-name").value, email, note: $("rq-note").value, website: $("rq-website").value, turnstile });
+        } finally { resetTurnstile("rq-ts"); }
       }
       $("request-form").reset();
       $("request-form").hidden = true;
@@ -4566,13 +4613,12 @@
       page(t.textContent.trim(), name === "dashboard" ? "" : name === "board" ? "people" : name,
         g ? g.querySelector(".nav-toggle").textContent.trim() : "", PAGE_WORDS[name]);
     });
-    const billing = document.querySelector('#tabs .tab[data-tab="billing"]');
-    if (billing && !billing.hidden && !adminOnly()) {
+    const billing = [...document.querySelectorAll('#tabs .tab[data-tab="billing"]')].some((t) => !t.hidden && !t.closest(".nav-group[hidden]"));
+    if (billing && !adminOnly()) {
       if (reader()) MINE_TABS.forEach((t) => page(MINE_TAB_LABEL[t], t === "invoices" ? "mine" : "mine/" + t, "Billing"));
       else {
         [["units", "Apartments"], ["invoices", "Invoices"], ["payments", "Payments"], ["plans", "Recurring charges"], ["settings", "Billing settings"]]
           .forEach(([k, l]) => page(l, k === "units" ? "billing" : "billing/" + k, "Billing"));
-        if (canSwitch()) page("Your apartment", "mine", "Billing");
       }
     }
     if (SESSION && SESSION.superadmin) {
@@ -4954,7 +5000,7 @@
       } catch (e) { /* handled below */ }
       // Nobody is signed in. A link into the site, such as one from an
       // email, asks for the login and keeps its address for afterwards.
-      if (resp && resp.status === 401) { showPublic(publicPage()); return; }
+      if (resp && resp.status === 401) { TURNSTILE = (me && me.turnstile) || null; showPublic(publicPage()); return; }
       if (!resp || !resp.ok || !me) {
         showNone("The site could not check who is signed in. " + ((me && me.error) || "Try again in a minute."));
         return;

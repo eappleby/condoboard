@@ -1,14 +1,18 @@
 // Self-Managed Building. Signing in and out, and the waitlist.
 //
-//   POST /auth/start     { email }  emails a sign-in code, when the email
-//                        is on a building. The answer is the same either
-//                        way, so it never says which emails exist.
+//   POST /auth/start     { email, turnstile }  emails a sign-in code, when
+//                        the email is on a building. The answer is the
+//                        same either way, so it never says which emails
+//                        exist.
 //   POST /auth/verify    { email, code } or { token_hash } from the link.
 //                        Sets the session cookies.
 //   POST /auth/logout    ends the session.
 //   GET  /auth/me        who is signed in, their buildings and their role.
 //   POST /auth/building  { id }  opens another of the person's buildings.
 //   POST /auth/request   the homepage's request to join the waitlist.
+//
+// Both take turnstile, the answer from the bot check, once its keys are
+// set. See _turnstile.js. GET /auth/me tells a signed out page the site key.
 //   POST /auth/profile   { name, phone }  the signed in person's own
 //                        details, in the open building.
 //   POST /auth/email     { email }  emails a code to a new address, and
@@ -28,6 +32,7 @@ import { authFetch, buildingCookie, clearCookies, configured, isSuperadmin, json
   sameOrigin, sendMail, sessionCookies, superadmins, forgetToken } from "../_auth.js";
 import { buildingsOf, clearRoleCache, context } from "../_role.js";
 import { secretsReady } from "../_secrets.js";
+import { passesTurnstile, turnstileSiteKey } from "../_turnstile.js";
 
 const EMAIL = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
@@ -35,9 +40,12 @@ function esc(s) {
   return String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 }
 
-async function start(env, body) {
+const NOT_A_BOT = "The check that you are not a bot did not pass. Try again.";
+
+async function start(env, request, body) {
   const email = String(body.email || "").trim().toLowerCase();
   if (!EMAIL.test(email) || email.length > 320) return json({ error: "Enter your email address." }, 400);
+  if (!(await passesTurnstile(env, request, body.turnstile, "login"))) return json({ error: NOT_A_BOT }, 400);
   let may = isSuperadmin(env, email);
   if (!may) may = (await rpc(env, "smb_may_sign_in", { p_email: email })).data === true;
   if (may) {
@@ -85,7 +93,8 @@ async function logout(env, request) {
 
 async function me(env, request) {
   const ctx = await context(request, env);
-  if (!ctx.id.email) return json({ error: "Not signed in." }, 401, ctx.id.setCookies);
+  // The signed out pages learn here whether to show the bot check.
+  if (!ctx.id.email) return json({ error: "Not signed in.", turnstile: turnstileSiteKey(env) }, 401, ctx.id.setCookies);
   const who = ctx.who;
   // The first time someone opens a building of theirs, People stops
   // showing them as invited.
@@ -192,6 +201,7 @@ async function emailVerify(env, request, body) {
 async function requestAccess(env, request, body) {
   // A field people never see. Only a script fills it in.
   if (String(body.website || "").trim()) return json({ ok: true });
+  if (!(await passesTurnstile(env, request, body.turnstile, "request"))) return json({ error: NOT_A_BOT }, 400);
   const r = await rpc(env, "smb_request_access", {
     p_building: String(body.building || ""), p_address: String(body.address || ""),
     p_units: Number.isInteger(Number(body.units)) ? Number(body.units) : null,
@@ -223,7 +233,7 @@ export async function onRequest({ request, env, params }) {
   if (request.method !== "POST") return json({ error: "Not found." }, 404);
   if (!sameOrigin(request)) return json({ error: "That request did not come from this site." }, 403);
   const body = await request.json().catch(() => ({})) || {};
-  if (route === "start") return start(env, body);
+  if (route === "start") return start(env, request, body);
   if (route === "verify") return verify(env, request, body);
   if (route === "logout") { clearRoleCache(); return logout(env, request); }
   if (route === "building") return openBuilding(env, request, body);

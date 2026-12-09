@@ -47,6 +47,7 @@ Everything but Stripe's per payment fee runs on free tiers:
 | `functions/_access.js` | Accepts a Cloudflare Access login during the change to the site's own login. |
 | `terms.html`, `privacy.html` | The Terms of Service and the Privacy Policy, at `/terms` and `/privacy`. |
 | `functions/mute.js` | Pages Function. The "stop these reminders" page that every notice links to. |
+| `functions/_turnstile.js` | Checks Cloudflare's bot check on Sign in and Request access. |
 | `functions/_middleware.js` | Sends page loads on the Pages project's own address to the site's address. |
 | `mute/logo.png` | Copy of `apple-touch-icon.png`, used as the logo in emails. |
 | `supabase/config.toml` | Supabase CLI project config. |
@@ -67,8 +68,8 @@ sample data and nothing is saved.
   fixtures, schedules, apartments, recurring charges and invoices, and the
   pages themselves, so "vendors" or "waitlist" goes there. Passwords are
   never searched. Press `/` to jump to it.
-* **Menu.** Down the left: Home; Tasks, holding Responsibilities and
-  Schedules; Billing; Directory, holding People and Vendors; Building,
+* **Menu.** Down the left: Home; Billing; Tasks, holding Responsibilities
+  and Schedules; Directory, holding People and Vendors; Building,
   holding Fixtures and Accounts; and Settings, holding Notifications and
   Admin. A group opens when its heading is pressed, and the group of the
   page that is open starts open. A resident or an owner sees the same menu
@@ -140,10 +141,11 @@ sample data and nothing is saved.
   and a link opens the right place. Links in older emails that use `#`
   still work.
 * **Account menu.** The picture at the right of the top bar, from Gravatar
-  or else the person's initials. A board member who owns an apartment
-  switches there between Board member and Apartment owner, and the second
-  is exactly what an owner who is not on the board sees. Someone in more
-  than one building picks the building there. Sign out is under it.
+  or else the person's initials. Someone in more than one building picks
+  the building there, and Your account and Sign out are under it.
+* **Billing for a board member who owns.** Billing in the menu opens into
+  All apartments, the building's billing, and Your apartment, exactly what
+  an owner who is not on the board sees.
 * **People.** Roles, board members, residents and non-resident owners. A responsibility is assigned to a
   role such as Treasurer, and a role is held by a member, so a change of
   board only means changing who holds each role. Residents are people in the
@@ -343,6 +345,12 @@ another building. The anon key in `config.js` opens nothing at all.
    | `SUPABASE_JWT_SECRET` | the JWT secret. It signs the building token |
    | `SUPERADMIN_EMAILS` | the platform admin's email, `evan@selfmanagedbuilding.com`. Comma separated for more than one |
    | `SECRETS_KEY` | the output of `openssl rand -base64 32`. It encrypts stored account passwords. Keep a copy somewhere safe, because losing it loses every stored password |
+   | `TURNSTILE_SITE_KEY` | the site key of a Cloudflare Turnstile widget for `www.selfmanagedbuilding.com`, from Cloudflare's Turnstile page, Managed mode |
+   | `TURNSTILE_SECRET_KEY` | that widget's secret key |
+
+   The two Turnstile keys put Cloudflare's bot check on Sign in and Request
+   access. Until both are set there is no check. With them, a form is
+   refused when Cloudflare cannot be reached.
 
    The platform admin signs in like anyone else, with a code sent to that
    address, so the address has to receive mail first.
@@ -630,7 +638,9 @@ live project. You need Docker Desktop, the Supabase CLI and Node.
    eval "$(supabase status -o env)" && printf 'SUPABASE_URL=%s\nSUPABASE_SERVICE_ROLE_KEY=%s\nSUPABASE_JWT_SECRET=%s\nSUPERADMIN_EMAILS=evan@selfmanagedbuilding.com\nSECRETS_KEY=%s\n' "$API_URL" "$SERVICE_ROLE_KEY" "$JWT_SECRET" "$(openssl rand -base64 32)" > .dev.vars && grep -c '=.' .dev.vars
    ```
 
-   The count should be 5.
+   The count should be 5. To try the bot check locally, add Cloudflare's
+   test keys, which always pass: `TURNSTILE_SITE_KEY=1x00000000000000000000AA`
+   and `TURNSTILE_SECRET_KEY=1x0000000000000000000000000000000AA`.
 
 3. Write the Edge Functions' settings to `supabase/functions/.env`, which
    git ignores too. Add CloudMailin's username and key to it to send

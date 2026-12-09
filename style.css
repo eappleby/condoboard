@@ -996,3 +996,8 @@ a.btn { text-decoration: none; }
 /* On a phone the status words say when, so the date gives way, and Done
    is in the responsibility's dialog, which the row opens. */
 @media (max-width: 640px) { .dash-table .t-wide, .dash-table .t-act { display: none; } }
+
+/* Cloudflare's bot check on Sign in and Request access. It takes no room
+   until Cloudflare asks the person something. */
+.turnstile:empty { display: none; }
+.turnstile { max-width: 100%; overflow: hidden; }

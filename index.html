@@ -30,6 +30,7 @@
         <form id="login-email-form" novalidate>
           <label class="field"><span>Email</span>
             <input class="input" id="login-email" type="email" required autocomplete="email" inputmode="email"></label>
+          <div class="turnstile" id="login-ts"></div>
           <button type="submit" class="btn btn-primary btn-block btn-lg" id="login-send">Email me a code</button>
         </form>
         <form id="login-code-form" novalidate hidden>
@@ -61,6 +62,7 @@
           <label class="field"><span>Note</span>
             <textarea class="input" id="rq-note" maxlength="2000"></textarea></label>
           <span class="pub-hp" aria-hidden="true"><label>Website<input id="rq-website" tabindex="-1" autocomplete="off"></label></span>
+          <div class="turnstile" id="rq-ts"></div>
           <button type="submit" class="btn btn-primary btn-block btn-lg" id="rq-send">Request access</button>
           <p class="legal-line">By requesting access you agree to the <a href="/terms">Terms</a> and <a href="/privacy">Privacy Policy</a>.</p>
         </form>
@@ -77,6 +79,14 @@
     <a class="brand brand-home nav-brand" href="/"><img src="/logo.svg" alt="" width="34" height="34"><span class="nav-names"><span class="nav-building" data-building-name></span><span class="nav-product">Self-Managed Building</span></span></a>
     <nav class="tabs" id="tabs" aria-label="Sections">
       <button class="tab active" data-tab="dashboard" aria-current="page">Home</button>
+      <button class="tab tab-billing-one" data-tab="billing">Billing</button>
+      <div class="nav-group" data-group="billing" hidden>
+        <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-billing">Billing<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-items" id="nav-billing" hidden>
+          <button class="tab" data-tab="billing">All apartments</button>
+          <button class="tab" data-tab="mine">Your apartment</button>
+        </div>
+      </div>
       <div class="nav-group" data-group="tasks">
         <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-tasks">Tasks<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="nav-items" id="nav-tasks" hidden>
@@ -84,7 +94,6 @@
           <button class="tab" data-tab="schedules">Schedules</button>
         </div>
       </div>
-      <button class="tab" data-tab="billing">Billing</button>
       <div class="nav-group" data-group="directory">
         <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-directory">Directory<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="nav-items" id="nav-directory" hidden>
@@ -147,6 +156,14 @@
     </div>
     <nav class="sidebar-nav" aria-label="Sections">
       <button class="tab active" data-tab="dashboard" aria-current="page">Home</button>
+      <button class="tab tab-billing-one" data-tab="billing">Billing</button>
+      <div class="nav-group" data-group="billing" hidden>
+        <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="side-billing">Billing<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+        <div class="nav-items" id="side-billing" hidden>
+          <button class="tab" data-tab="billing">All apartments</button>
+          <button class="tab" data-tab="mine">Your apartment</button>
+        </div>
+      </div>
       <div class="nav-group" data-group="tasks">
         <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="side-tasks">Tasks<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="nav-items" id="side-tasks" hidden>
@@ -154,7 +171,6 @@
           <button class="tab" data-tab="schedules">Schedules</button>
         </div>
       </div>
-      <button class="tab" data-tab="billing">Billing</button>
       <div class="nav-group" data-group="directory">
         <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="side-directory">Directory<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="nav-items" id="side-directory" hidden>

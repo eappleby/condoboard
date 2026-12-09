@@ -24,7 +24,7 @@ const SECRET = "jwt-secret-for-tests";
 const env = { SUPABASE_URL: "https://proj.supabase.co", SUPABASE_SERVICE_ROLE_KEY: "service-key", SUPABASE_JWT_SECRET: SECRET,
   SECRETS_KEY: Buffer.alloc(32, 7).toString("base64") };
 const withAccess = { ...env, ACCESS_TEAM_DOMAIN: TEAM, ACCESS_AUD: AUD };
-let keys, jwk, upstream, people, buildings, rpcDown, waited, authCalls, tokens, refreshes, mails, requests, decided, stored, patched, invites, marked, mailDown, restRows, selfUpdates, moved, taken;
+let keys, jwk, upstream, people, buildings, rpcDown, waited, authCalls, tokens, refreshes, mails, requests, decided, stored, patched, invites, marked, mailDown, restRows, selfUpdates, moved, taken, checks, turnstileDown;
 
 const b64 = (buf) => Buffer.from(buf).toString("base64url");
 async function accessToken(email) {
@@ -50,6 +50,13 @@ before(async () => {
     const bearer = String((init.headers && (init.headers.Authorization || (init.headers.get && init.headers.get("Authorization")))) || "").replace("Bearer ", "");
     const body = typeof init.body === "string" ? JSON.parse(init.body) : {};
     if (url.endsWith("/cdn-cgi/access/certs")) return Response.json({ keys: [jwk] });
+    if (url === "https://challenges.cloudflare.com/turnstile/v0/siteverify") {
+      const f = init.body;
+      checks.push({ secret: f.get("secret"), response: f.get("response"), remoteip: f.get("remoteip") });
+      if (turnstileDown) return new Response("{}", { status: 502 });
+      const [ok, action] = String(f.get("response")).split(":");
+      return Response.json({ success: ok === "good" && f.get("secret") === "ts-secret", action: action || "" });
+    }
 
     // ---- Supabase Auth ----
     if (url.includes("/auth/v1/")) {
@@ -130,7 +137,7 @@ before(async () => {
   };
 });
 beforeEach(() => {
-  upstream = []; rpcDown = false; waited = 0; authCalls = []; tokens = {}; refreshes = {}; mails = []; requests = []; decided = false; stored = []; patched = []; invites = []; marked = []; mailDown = false; restRows = null; selfUpdates = []; moved = []; taken = new Set(['evan@x.com']);
+  upstream = []; rpcDown = false; waited = 0; authCalls = []; tokens = {}; refreshes = {}; mails = []; requests = []; decided = false; stored = []; patched = []; invites = []; marked = []; mailDown = false; restRows = null; selfUpdates = []; moved = []; taken = new Set(['evan@x.com']); checks = []; turnstileDown = false;
   role.clearRoleCache(); auth.forgetToken();
   buildings = {
     "evan@x.com": [{ id: B1, name: "372 12th", paused: false }, { id: B2, name: "Second House", paused: false }],
@@ -716,4 +723,47 @@ test("a new email is proved with a code before the person moves to it", async ()
   // The platform admin's address is a setting, so it does not change here.
   const boss = { ...env, SUPERADMIN_EMAILS: "evan@x.com" };
   assert.equal((await authCall("email", { body: { email: "e2@x.com" }, cookies: { smb_at: sessionToken("evan@x.com") }, e: boss }))[0], 400);
+});
+
+const TS = { ...env, TURNSTILE_SITE_KEY: "ts-site", TURNSTILE_SECRET_KEY: "ts-secret" };
+
+test("the bot check is off until both its keys are set, and a signed out page learns the site key", async () => {
+  assert.deepEqual((await authCall("me", { method: "GET" }))[1], { error: "Not signed in.", turnstile: null });
+  assert.deepEqual((await authCall("me", { method: "GET", e: { ...env, TURNSTILE_SITE_KEY: "ts-site" } }))[1].turnstile, null, "a site key alone does nothing");
+  assert.equal((await authCall("me", { method: "GET", e: TS }))[1].turnstile, "ts-site");
+  assert.equal((await authCall("start", { body: { email: "mitch@x.com" } }))[0], 200);
+  assert.equal(checks.length, 0, "nothing is asked of Cloudflare while it is off");
+});
+
+test("with the check on, a code is sent only after Cloudflare passes an answer made for Sign in", async () => {
+  const start = (turnstile, headers) => authCall("start", { body: { email: "mitch@x.com", turnstile }, headers, e: TS });
+  for (const bad of [undefined, "", "bad:login", "good:request", "x".repeat(3000)]) {
+    const [status, r] = await start(bad);
+    assert.deepEqual([status, r.error], [400, "The check that you are not a bot did not pass. Try again."], String(bad).slice(0, 20));
+  }
+  assert.equal(authCalls.length, 0, "no code was sent");
+  turnstileDown = true;
+  assert.equal((await start("good:login"))[0], 400, "fails closed when Cloudflare cannot be reached");
+  turnstileDown = false;
+  checks = [];
+  assert.equal((await start("good:login", { "CF-Connecting-IP": "203.0.113.9" }))[0], 200);
+  assert.deepEqual(checks, [{ secret: "ts-secret", response: "good:login", remoteip: "203.0.113.9" }]);
+  assert.deepEqual(authCalls.map((c) => c.path), ["admin/users", "otp"]);
+  // A bad email is refused before Cloudflare is asked.
+  checks = [];
+  assert.equal((await authCall("start", { body: { email: "nope", turnstile: "good:login" }, e: TS }))[0], 400);
+  assert.equal(checks.length, 0);
+});
+
+test("with the check on, Request access needs an answer made for it", async () => {
+  const body = (turnstile) => ({ building: "Test House", name: "Pat Lee", email: "pat@x.com", turnstile });
+  assert.equal((await authCall("request", { body: body("good:login"), e: TS }))[0], 400);
+  assert.equal((await authCall("request", { body: body(undefined), e: TS }))[0], 400);
+  assert.equal(requests.length, 0, "nothing reached the waitlist");
+  assert.equal((await authCall("request", { body: body("good:request"), e: TS }))[0], 200);
+  assert.equal(requests.length, 1);
+  // The hidden field still turns a script away quietly, without asking Cloudflare.
+  checks = [];
+  assert.deepEqual((await authCall("request", { body: { ...body(undefined), website: "x" }, e: TS })).slice(0, 2), [200, { ok: true }]);
+  assert.equal(checks.length, 0);
 });
