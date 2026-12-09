@@ -1,75 +1,116 @@
-// 372 12th board tracker. The site's way into Supabase once logins are on.
+// Self-Managed Building. The site's only way into Supabase.
 //
 // The site sends its Supabase requests here instead of to supabase.co. This
-// checks the Cloudflare Access login, then forwards the request with the
-// service key, which only this function knows. That lets supabase/lockdown.sql
-// close the database to the anon key without breaking the site.
+// works out who is signed in and which building is open, then forwards the
+// request:
 //
-// Only the database, storage, the email function and the billing function
-// are reachable, and how much of them depends on who is signed in. See
-// _role.js. A board member reaches all of it, but only the person
-// responsible for banking may change a billing table. An owner who is not
-// on the board reaches the billing function alone, which shows and charges
-// only that owner's apartment.
+//   /rest/v1/        with a token this function signs, naming that one
+//                    building. Row level security lets it see and change
+//                    that building's rows and nothing else.
+//   /storage/v1/     with the service key, for a board member's uploads.
+//   /functions/v1/   with the service key and headers saying who is asking
+//                    and for which building.
 //
-// Environment variables, set on the Pages project:
-//   SUPABASE_URL                for example https://abcdefgh.supabase.co
-//   SUPABASE_SERVICE_ROLE_KEY   the service_role key. Keep it secret.
-//   ACCESS_TEAM_DOMAIN, ACCESS_AUD   see _access.js
-//   ADMIN_EMAILS                see _role.js
+// How much is reachable depends on who is signed in. See _role.js. A board
+// member reaches all of it, but only the person responsible for banking may
+// change a billing table. A resident or an owner, who is on People but not
+// on the board, may read the tables in READER_TABLES and nothing else, and
+// change nothing but the done state of a responsibility, which the database
+// keeps to the ones they hold. An owner also reaches the billing function,
+// which shows and charges only that owner's apartment. Billing is refused
+// for a building that does not have it.
+//
+// It refuses everything when its environment variables are missing. Never
+// let it fall open. The variables are listed in _auth.js.
 
-import { checkAccess } from "../../_access.js";
-import { whoami } from "../../_role.js";
+import { configured, base as baseOf, mintToken, sameOrigin } from "../../_auth.js";
+import { context } from "../../_role.js";
+import { seal, secretsReady, unseal } from "../../_secrets.js";
 
-const ALLOWED = [/^\/rest\/v1\//, /^\/storage\/v1\//, /^\/functions\/v1\/send-reminders$/];
+const REST = /^\/rest\/v1\//;
+const ALLOWED = [REST, /^\/storage\/v1\//, /^\/functions\/v1\/send-reminders$/];
 // The billing function's routes for a signed in person. Its webhook and its
 // hourly run are called by Stripe and the cron, never through here.
 const BILLING = /^\/functions\/v1\/billing\/(me|setup|pay|confirm|autopay|forget|profile|charge|send|preview)$/;
 const BILLING_TABLE = /^\/rest\/v1\/billing_/;
-const BILLING_RPC = /^\/rest\/v1\/rpc\/billing_/;
+// Account passwords. Encrypted on the way in and decrypted on the way out,
+// for the building's own board alone. See _secrets.js.
+const SECRETS = /^\/rest\/v1\/account_secrets$/;
+// What a resident or an owner may read. Accounts, passwords, the billing
+// tables, storage and the email previews are not here.
+const READER_TABLES = new Set(["board_members", "board_roles", "responsibilities", "vendors", "vendor_contacts", "links",
+  "reminder_settings", "schedules", "schedule_slots", "schedule_slot_ranges", "schedule_slot_people", "fixtures"]);
+// Database functions are for the server side alone.
+const RPC = /^\/rest\/v1\/rpc\//;
 
 // Never forwarded: the browser's own credentials and Cloudflare's headers.
-const DROP = new Set(["host", "cookie", "authorization", "apikey", "content-length",
+const DROP = new Set(["host", "cookie", "authorization", "apikey", "content-length", "origin", "referer",
   "x-forwarded-for", "x-forwarded-proto", "x-real-ip"]);
 
-function text(status, body) {
-  return new Response(body, { status, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+function text(status, body, cookies = []) {
+  const headers = new Headers({ "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" });
+  for (const c of cookies) headers.append("Set-Cookie", c);
+  return new Response(body, { status, headers });
 }
 
 export async function onRequest({ request, env, params, waitUntil }) {
-  const base = String(env.SUPABASE_URL || "").replace(/\/+$/, "");
+  if (!configured(env)) return text(503, "The proxy is not set up. See README.md, Logins.");
+  const base = baseOf(env);
   const key = env.SUPABASE_SERVICE_ROLE_KEY;
-  if (!base || !key) return text(503, "The proxy is not set up. See README.md, Logins.");
+  const reading = request.method === "GET" || request.method === "HEAD";
+  if (!reading && !sameOrigin(request)) return text(403, "That request did not come from this site.");
 
-  const access = await checkAccess(request, env);
-  if (!access.user) return text(403, "Sign in through Cloudflare Access. " + access.reason);
+  const ctx = await context(request, env);
+  const cookies = ctx.id.setCookies;
+  if (!ctx.id.email) return text(401, "Sign in to continue.", cookies);
 
   const path = [].concat(params.path || []).join("/");
-  if (/(^|\/)\.\.?(\/|$)|\\|%2e|%2f|%5c/i.test(path)) return text(404, "Not found.");
+  if (/(^|\/)\.\.?(\/|$)|\\|%2e|%2f|%5c/i.test(path)) return text(404, "Not found.", cookies);
   const target = new URL(base + "/" + path + new URL(request.url).search);
   // An encoded path could spell a table name the checks below would miss.
   let plain = null;
   try { plain = decodeURIComponent(target.pathname); } catch { /* refused below */ }
-  if (plain !== target.pathname) return text(404, "Not found.");
+  if (plain !== target.pathname) return text(404, "Not found.", cookies);
   const billing = BILLING.test(target.pathname);
   if (target.origin !== new URL(base).origin || !(billing || ALLOWED.some((r) => r.test(target.pathname)))) {
-    return text(404, "Not found.");
+    return text(404, "Not found.", cookies);
   }
+  if (RPC.test(target.pathname)) return text(404, "Not found.", cookies);
 
-  const who = await whoami(env, access.user.email);
-  if (!who.board && !who.owner) return text(403, "This login cannot open the site. " + who.reason);
-  if (!who.board && !billing) {
-    return text(403, "This login is for an apartment's billing only.");
+  const who = ctx.who;
+  if (!who) return text(403, "This login is not on any building. Ask a board member to add this email.", cookies);
+  if (!who.board && !who.reader) return text(403, "This login cannot open the site. " + who.reason, cookies);
+  const reader = !who.board;
+  if (reader && billing && !who.owner) return text(403, "This login is not tied to an apartment.", cookies);
+  if (reader && !billing) {
+    const table = (target.pathname.match(/^\/rest\/v1\/([a-z_]+)$/) || [])[1];
+    // Marking a responsibility done. The database checks whose it is and
+    // that nothing else about it changes.
+    const done = request.method === "PATCH" && table === "responsibilities";
+    if (!table || !READER_TABLES.has(table) || !(reading || done)) return text(403, "Only the building's board can do that.", cookies);
+    // The secret in a reminder's mute link is never searched, sorted by or
+    // asked for under another name. The query is read as the database
+    // will read it, decoded.
+    let query = null;
+    try { query = decodeURIComponent(target.search); } catch { /* refused below */ }
+    if (query === null || /mute_token/i.test(query)) return text(400, "That cannot be searched.", cookies);
   }
-  // The database functions behind billing are for the server side alone.
-  if (BILLING_RPC.test(target.pathname)) return text(404, "Not found.");
-  const reading = request.method === "GET" || request.method === "HEAD";
+  if ((billing || BILLING_TABLE.test(target.pathname)) && !who.building.billing) {
+    return text(403, "Billing is not switched on for " + who.building.name + ".", cookies);
+  }
   if (BILLING_TABLE.test(target.pathname) && !reading && !who.manager) {
-    return text(403, "Only the person responsible for banking can change billing.");
+    return text(403, "Only the person responsible for banking can change billing.", cookies);
+  }
+  const secrets = SECRETS.test(target.pathname);
+  if (secrets) {
+    if (who.guest) return text(403, "Stored passwords are open only to the building's own board.", cookies);
+    if (!secretsReady(env)) return text(503, "Passwords are not set up. SECRETS_KEY is missing on the Pages project.", cookies);
+    // Asking the database to compare passwords would say what one is.
+    if (target.searchParams.has("password")) return text(400, "Passwords cannot be searched.", cookies);
   }
   // The banking responsibility has a new holder. Have the billing function
   // email the board now, without waiting for its hourly run.
-  if (who.managerChanged && typeof waitUntil === "function") {
+  if (who.managerChanged && who.building.billing && typeof waitUntil === "function") {
     waitUntil(fetch(base + "/functions/v1/billing/run?only=manager", {
       method: "POST", headers: { apikey: key, Authorization: "Bearer " + key },
     }).catch(() => {}));
@@ -78,21 +119,68 @@ export async function onRequest({ request, env, params, waitUntil }) {
   const headers = new Headers();
   for (const [k, v] of request.headers) {
     const name = k.toLowerCase();
-    if (!DROP.has(name) && !name.startsWith("cf-") && !name.startsWith("x-372-")) headers.set(k, v);
+    if (!DROP.has(name) && !name.startsWith("cf-") && !name.startsWith("x-372-") && !name.startsWith("x-smb-")) headers.set(k, v);
   }
   headers.set("apikey", key);
-  headers.set("Authorization", "Bearer " + key);
-  // Who is asking, for the billing function. Only this proxy holds the
-  // service key, so the function can trust these when the key is right.
-  headers.set("x-372-email", who.email);
-  if (who.admin) headers.set("x-372-admin", "1");
+  if (REST.test(target.pathname)) {
+    // The database decides from this token alone, so a mistake in the
+    // site's own queries cannot reach another building.
+    headers.set("Authorization", "Bearer " + await mintToken(env, who.building.id, who.email, who.guest, reader ? who.memberId : null));
+  } else {
+    headers.set("Authorization", "Bearer " + key);
+    // Who is asking and for which building, for the functions. Only this
+    // proxy holds the service key, so they can trust these when the key is
+    // right.
+    headers.set("x-smb-building", who.building.id);
+    headers.set("x-smb-email", who.email);
+    headers.set("x-372-email", who.email);
+    if (who.admin) { headers.set("x-smb-admin", "1"); headers.set("x-372-admin", "1"); }
+  }
 
   const init = { method: request.method, headers, redirect: "manual" };
-  if (request.method !== "GET" && request.method !== "HEAD") init.body = await request.arrayBuffer();
+  if (!reading) init.body = await request.arrayBuffer();
+  if (secrets && !reading && request.method !== "DELETE") {
+    // Encrypt each password before it leaves for the database.
+    let rows;
+    try { rows = JSON.parse(new TextDecoder().decode(init.body)); } catch { return text(400, "That is not a password to save.", cookies); }
+    for (const row of [].concat(rows)) {
+      if (row && typeof row === "object" && "password" in row) row.password = await seal(env, who.building.id, row.password);
+    }
+    init.body = JSON.stringify(rows);
+  }
 
   const resp = await fetch(target.toString(), init);
   const out = new Headers(resp.headers);
   out.delete("set-cookie");
   out.set("Cache-Control", "no-store");
+  for (const c of cookies) out.append("Set-Cookie", c);
+  if (secrets && resp.ok) {
+    // Decrypt what comes back. A value this building's key cannot open is
+    // left out, never passed on as it is stored.
+    const body = await resp.text();
+    let rows;
+    try { rows = JSON.parse(body); } catch { return new Response(body, { status: resp.status, headers: out }); }
+    for (const row of [].concat(rows || [])) {
+      if (row && typeof row === "object" && typeof row.password === "string") row.password = await unseal(env, who.building.id, row.password);
+    }
+    out.delete("content-length");
+    out.delete("content-encoding");
+    return new Response(JSON.stringify(rows), { status: resp.status, headers: out });
+  }
+  if (reader && REST.test(target.pathname) && resp.ok && resp.status !== 204 && request.method !== "HEAD") {
+    // The secret in each reminder's mute link stays with the board.
+    const body = await resp.text();
+    let rows;
+    try { rows = JSON.parse(body); } catch { return new Response(body, { status: resp.status, headers: out }); }
+    // Rows can hold other tables' rows inside them, so look all the way down.
+    const strip = (x) => {
+      if (Array.isArray(x)) x.forEach(strip);
+      else if (x && typeof x === "object") { delete x.mute_token; Object.values(x).forEach(strip); }
+    };
+    strip(rows);
+    out.delete("content-length");
+    out.delete("content-encoding");
+    return new Response(JSON.stringify(rows), { status: resp.status, headers: out });
+  }
   return new Response(resp.body, { status: resp.status, headers: out });
 }

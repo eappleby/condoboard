@@ -1,4 +1,8 @@
-// 372 12th board tracker. Checks the Cloudflare Access login on a request.
+// Self-Managed Building. Checks a Cloudflare Access login on a request.
+//
+// The site has its own login now, in _auth.js. This stays only so nobody is
+// locked out while Access is still in front of the site, and is skipped
+// once ACCESS_AUD and ACCESS_TEAM_DOMAIN are removed from the Pages project.
 //
 // Access puts a signed token on every request it lets through, in the
 // Cf-Access-Jwt-Assertion header. This checks the signature against the

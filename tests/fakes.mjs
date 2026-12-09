@@ -1,4 +1,4 @@
-// 372 12th board tracker. Stand ins for the database, Stripe and the mailer,
+// Self-Managed Building. Stand ins for the database, Stripe and the mailer,
 // so the billing function can be tested under Node. See CLAUDE.md, Testing.
 const UNIQUE = {
   billing_invoices: ["plan_id", "unit_id", "period"],
@@ -6,8 +6,13 @@ const UNIQUE = {
   billing_events: ["id"],
 };
 
+// The building every seeded row belongs to. A row with no building_id is
+// in it, the way the column's default puts a row in the only building.
+export const BUILDING = { id: "00000000-0000-4000-8000-0000000000b1", name: "372 12th", billing: true, paused: false, created_at: "2026-01-01" };
+const cell = (row, k) => (k === "building_id" ? row[k] ?? BUILDING.id : row[k]);
+
 function matches(row, f = {}) {
-  for (const [k, v] of Object.entries(f.eq || {})) if ((row[k] ?? null) !== (v ?? null)) return false;
+  for (const [k, v] of Object.entries(f.eq || {})) if ((cell(row, k) ?? null) !== (v ?? null)) return false;
   for (const [k, v] of Object.entries(f.in || {})) if (!v.includes(row[k])) return false;
   for (const [k, v] of Object.entries(f.lt || {})) if (!(row[k] < v)) return false;
   for (const [k, v] of Object.entries(f.lte || {})) if (!(row[k] <= v)) return false;
@@ -112,6 +117,7 @@ export function seed() {
       issue_days_before: 10, ends_on: null, increase_percent: "2.200", next_increase_on: "2027-02-01", active: true }],
     billing_plan_amounts: units.map(([id, , , cents]) => ({ id: "a" + id, plan_id: "p1", unit_id: id, amount_cents: cents })),
     billing_invoices: [], billing_payments: [], billing_events: [],
+    buildings: [{ ...BUILDING }],
     billing_settings: [{ id: 1, enabled: true, cards_enabled: true, card_percent: "2.900", card_fixed_cents: 30,
       manager_task_id: "t1", manager_member_id: "m1" }],
     board_members: [
@@ -124,8 +130,9 @@ export function seed() {
   };
   const state = { managerNow: "m1", increases: [] };
   const rpcs = {
-    billing_whoami: ({ p_email }, db) => {
-      const m = db.tables.board_members.find((x) => x.email && x.email === p_email);
+    smb_whoami: ({ p_email, p_building }, db) => {
+      const m = db.tables.board_members.find((x) => x.email && x.email === p_email && (x.building_id ?? BUILDING.id) === p_building);
+      if (p_building !== BUILDING.id) return { member_id: m?.id ?? null, name: m?.name ?? null, on_board: !!m?.on_board, unit_id: m?.billing_unit_id ?? null, manager_id: null, is_manager: false, notified_manager_id: null };
       return { member_id: m?.id ?? null, name: m?.name ?? null, on_board: !!m?.on_board, unit_id: m?.billing_unit_id ?? null,
         manager_id: state.managerNow, is_manager: !!m && m.id === state.managerNow,
         notified_manager_id: db.tables.billing_settings[0].manager_member_id };
@@ -139,7 +146,7 @@ export function seed() {
     },
     billing_apply_increases: ({ p_today }, db) => {
       let n = 0;
-      for (const p of db.tables.billing_plans) {
+      for (const p of db.tables.billing_plans.filter((x) => (x.building_id ?? BUILDING.id) === BUILDING.id)) {
         while (p.next_increase_on && p.next_increase_on <= p_today) {
           for (const a of db.tables.billing_plan_amounts) if (a.plan_id === p.id) a.amount_cents = Math.round(a.amount_cents * 1.022);
           p.next_increase_on = String(Number(p.next_increase_on.slice(0, 4)) + 1) + p.next_increase_on.slice(4);

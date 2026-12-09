@@ -1,4 +1,4 @@
-/* 372 12th board tracker.
+/* Self-Managed Building.
    Accessibility notes:
    - Base font 16px, body text never below 14px.
    - Every text and background pair below meets WCAG AA (4.5:1), and the
@@ -32,6 +32,8 @@
   --purple-soft: #f0eafc;
   --slate: #3f5060;
   --slate-soft: #eceff3;
+
+  --nav-width: 244px;
 
   --radius: 10px;
   --shadow: 0 1px 2px rgba(16, 24, 40, .08), 0 1px 3px rgba(16, 24, 40, .10);
@@ -75,38 +77,90 @@ body {
 }
 .demo-banner code { background: #f8e2bf; padding: 2px 6px; border-radius: 4px; }
 
-.topbar { background: var(--surface); border-bottom: 3px solid var(--primary); position: sticky; top: 0; z-index: 50; }
-.topbar-inner {
-  max-width: 1240px; margin: 0 auto; padding: 12px 20px;
-  display: flex; align-items: center; gap: 20px;
+/* ---------- the frame ---------- */
+/* A fixed menu down the left with the page beside it. Below 1024px the
+   menu goes away and the hamburger opens the slide out copy instead. */
+.sidenav {
+  position: fixed; top: 0; left: 0; bottom: 0; width: var(--nav-width); z-index: 60;
+  background: var(--surface); border-right: 1px solid var(--border);
+  display: flex; flex-direction: column; overflow-y: auto;
 }
-.brand { font-weight: 700; font-size: 20px; white-space: nowrap; display: flex; align-items: center; gap: 10px; }
-.brand img { display: block; border-radius: 8px; }
-.brand-home { color: inherit; text-decoration: none; border-radius: 8px; }
+.shell { margin-left: var(--nav-width); min-height: 100vh; }
 
-/* The logo and nine tabs have to fit on one line. Below the breakpoint they move into
-   the sidebar instead of wrapping. The side padding was trimmed when Billing became
-   the ninth, so the row needs no more room than eight did. */
-.tabs { display: flex; gap: 2px; flex: 1; flex-wrap: nowrap; }
+.brand { font-weight: 700; font-size: 20px; white-space: nowrap; display: flex; align-items: center; gap: 10px; }
+.brand img { display: block; border-radius: 8px; flex: 0 0 auto; }
+.brand-home { color: inherit; text-decoration: none; border-radius: 8px; }
+.product { font-size: 18px; text-decoration: none; color: var(--text); }
+/* The building's name with the product's under it, at the top of the menu. */
+.nav-brand { padding: 16px 16px 14px; white-space: normal; }
+.nav-names { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.nav-building { font-size: 16px; overflow-wrap: anywhere; }
+.nav-product { font-size: 13px; font-weight: 500; color: var(--text-soft); }
+
+.topbar { background: var(--surface); border-bottom: 1px solid var(--border); position: sticky; top: 0; z-index: 50; }
+.topbar-inner { padding: 8px 28px; min-height: 60px; display: flex; align-items: center; gap: 16px; }
+.view-title { margin: 0 0 22px; font-size: 26px; font-weight: 700; letter-spacing: -.015em; line-height: 1.2; }
+.view-title:empty { display: none; }
+/* The building's name is in the menu. Where there is no menu, for an
+   owner's one page, it shows in the top bar in place of the search box. */
+.building-name { display: none; min-width: 0; }
+.owner-mode .building-name { display: flex; }
+.owner-mode .view-title, .owner-mode .search, .admin-only .search { display: none; }
+
+/* ---------- search ---------- */
+/* One box that finds anything in the building. The results drop down
+   under it, and the arrow keys and Enter work them. */
+.search { position: relative; flex: 0 1 440px; min-width: 0; color: var(--text-soft); }
+.search-icon { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+.search-input {
+  width: 100%; min-height: 44px; padding: 8px 12px 8px 38px;
+  border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface-alt);
+  font: inherit; font-size: 16px; color: var(--text);
+}
+.search-input:hover { border-color: var(--text-soft); }
+.search-input:focus { background: var(--surface); }
+.search-input::placeholder { color: var(--text-soft); opacity: 1; }
+.search-pop {
+  position: absolute; left: 0; top: calc(100% + 6px); z-index: 70; width: max(100%, 380px); max-width: calc(100vw - 24px);
+  max-height: min(70vh, 520px); overflow-y: auto; padding: 6px;
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 10px;
+  box-shadow: 0 8px 24px rgba(16, 24, 40, .16);
+}
+.search-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 14px;
+  min-height: 44px; padding: 8px 10px; border-radius: 6px; cursor: pointer; color: var(--text);
+}
+.search-item:hover, .search-item.is-active { background: var(--primary-soft); }
+.search-text { min-width: 0; display: flex; flex-direction: column; }
+.search-label { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-sub { font-size: 14px; color: var(--text-soft); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-type { flex: 0 0 auto; font-size: 13px; color: var(--text-soft); }
+.search-none { padding: 12px 10px; color: var(--text-soft); }
+
+.tabs { display: flex; flex-direction: column; gap: 2px; padding: 6px 10px 20px; }
+/* A quiet heading over a group of pages in the menu. */
+.nav-label { margin: 16px 0 4px; padding: 0 12px; font-size: 13px; font-weight: 600; color: var(--text-soft); }
+.admin-only .nav-label { display: none; }
 .tab {
-  border: 2px solid transparent;
+  border: 0; border-left: 3px solid transparent;
   background: none;
-  padding: 10px 8px;
+  width: 100%; text-align: left;
+  padding: 10px 12px;
   min-height: 44px;
-  border-radius: 8px;
+  border-radius: 6px;
   font-size: 15px;
   font-family: inherit;
   color: var(--text-soft);
   cursor: pointer;
   font-weight: 600;
-  white-space: nowrap;
 }
-.tab:hover { background: var(--hover); color: var(--primary-dark); }
-.tab.active { background: var(--primary-soft); color: var(--primary-dark); border-color: var(--primary); }
+.tab:hover { background: var(--surface-alt); color: var(--text); }
+/* The open page is marked by a bar at its left edge as well as by colour. */
+.tab.active { background: var(--primary-soft); color: var(--primary-dark); border-left-color: var(--primary); }
 .signout {
   display: inline-flex; align-items: center; min-height: 44px; padding: 8px 14px; flex: 0 0 auto;
   border: 2px solid var(--border-strong); border-radius: 8px; background: var(--surface);
-  color: var(--text); font-size: 15px; font-weight: 600; text-decoration: none; white-space: nowrap;
+  color: var(--text); font-size: 15px; font-weight: 600; font-family: inherit; text-decoration: none; white-space: nowrap; cursor: pointer;
 }
 .signout:hover { background: var(--surface-alt); }
 
@@ -142,8 +196,8 @@ body {
 .user-item[aria-checked="true"] .tick { visibility: visible; }
 
 /* ---------- mobile menu ---------- */
-/* The hamburger and sidebar exist only on narrow screens. On wider screens
-   the tabs sit in the top bar as normal. */
+/* The hamburger and the slide out copy of the menu exist only on narrow
+   screens. On wider screens the menu is fixed down the left side. */
 .menu-btn {
   display: none;
   align-items: center; justify-content: center;
@@ -172,13 +226,13 @@ body {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
   padding: 16px; border-bottom: 2px solid var(--border);
 }
-.sidebar-nav { display: flex; flex-direction: column; gap: 6px; padding: 16px; }
-.sidebar-nav .tab { width: 100%; text-align: left; font-size: 17px; padding: 14px 16px; min-height: 52px; white-space: normal; }
+.sidebar-nav { display: flex; flex-direction: column; gap: 4px; padding: 12px 16px 16px; }
+.sidebar-nav .tab { font-size: 17px; padding: 14px 16px; min-height: 52px; }
 .sidebar-foot { padding: 0 16px 16px; margin-top: auto; }
 .sidebar-foot .signout { width: 100%; justify-content: center; min-height: 52px; font-size: 17px; }
 
 /* ---------- layout ---------- */
-.container { max-width: 1240px; margin: 0 auto; padding: 28px 20px 90px; }
+.container { max-width: 1240px; margin: 0; padding: 28px 28px 90px; }
 .view > * + * { margin-top: 22px; }
 
 .section-head { display: flex; align-items: center; justify-content: flex-end; gap: 20px; flex-wrap: wrap; }
@@ -579,6 +633,22 @@ textarea.input { min-height: 80px; }
 .schedule-table tr.slot-current td { background: var(--green-soft); font-weight: 700; }
 .schedule-table .sub { font-weight: 400; font-size: 14px; color: var(--text-soft); margin: 2px 0 0; }
 
+.invite-row { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; font-size: 15px; color: var(--text-soft); }
+.invite-row .btn { margin-left: auto; }
+.invite-tag { margin-top: 4px; }
+.me-part { display: flex; flex-direction: column; gap: 16px; }
+.me-email { border-top: 1px solid var(--border); padding-top: 16px; }
+.me-email b { color: var(--text); overflow-wrap: anywhere; }
+#my-notices .sub { margin-bottom: 16px; }
+
+/* ---------- a resident's or an owner's read-only view ---------- */
+.read-only #btn-new-task, .read-only #view-vendors > .section-head, .read-only #view-board > .section-head,
+.read-only #view-fixtures > .section-head, .read-only #view-schedules > .section-head,
+.read-only .schedule-head .btn, .read-only #mf-invite-row { display: none; }
+.modal-backdrop.locked .modal-actions { display: none; }
+.modal-backdrop.locked :disabled { opacity: 1; color: var(--text); -webkit-text-fill-color: var(--text); background: var(--surface-alt); cursor: default; }
+.modal-backdrop.locked :disabled::placeholder { color: transparent; -webkit-text-fill-color: transparent; }
+.read-only label:has(#tf-account) { display: none; }
 .modal-actions { display: flex; gap: 12px; margin-top: 8px; align-items: center; flex-wrap: wrap; }
 .modal-actions .spacer { flex: 1; }
 
@@ -596,10 +666,16 @@ textarea.input { min-height: 80px; }
    enforces that. This only hides what would be refused. */
 body:not(.is-manager) .manager-only { display: none !important; }
 /* An owner who is not on the board has one page, so no tabs and no menu. */
-.owner-mode .tabs, .owner-mode .menu-btn, .owner-mode .sidebar, .owner-mode .sidebar-backdrop { display: none !important; }
-/* Until start() knows who is signed in, only the logo and Loading show. */
-.is-loading .tabs, .is-loading .menu-btn, .is-loading .sidebar, .is-loading .sidebar-backdrop,
-.is-loading #user-menu-wrap, .is-loading main > .view { display: none !important; }
+.owner-mode .sidenav, .owner-mode .menu-btn, .owner-mode .sidebar, .owner-mode .sidebar-backdrop { display: none !important; }
+/* Until start() knows who is signed in, only Loading shows. */
+.is-loading .sidenav, .is-loading .menu-btn, .is-loading .sidebar, .is-loading .sidebar-backdrop,
+.is-loading #user-menu-wrap, .is-loading main > .view, .is-loading .public { display: none !important; }
+.owner-mode .shell, .is-loading .shell { margin-left: 0; }
+/* Nobody is signed in, so the app is not there at all. */
+.signed-out .sidenav, .signed-out .shell, .signed-out .sidebar, .signed-out .sidebar-backdrop { display: none !important; }
+/* A superadmin with no building open has the admin page alone. */
+.admin-only .tab:not(.tab-admin) { display: none; }
+
 .loading-note { display: none; margin: 0; padding: 80px 0; text-align: center; color: var(--text-soft); font-size: 17px; }
 .is-loading .loading-note { display: block; }
 .owner-mode .brand { flex: 0 1 auto; }
@@ -788,16 +864,22 @@ body:not(.is-manager) .manager-only { display: none !important; }
   .stats { grid-template-columns: repeat(2, 1fr); }
   .dash-grid { grid-template-columns: 1fr; }
 }
-@media (max-width: 1280px) {
-  /* Below this width the tabs would wrap onto a second line, so they move
-     into the slide out menu instead. */
+@media (max-width: 1024px) {
+  /* Too narrow for the menu and the page side by side, so the menu moves
+     into the slide out copy. */
+  .sidenav { display: none; }
+  .shell { margin-left: 0; }
   .menu-btn { display: inline-flex; }
-  .topbar .tabs { display: none; }
-  .topbar-inner { gap: 14px; }
-  .brand { flex: 1; }
+  .topbar-inner { gap: 12px; padding: 8px 16px; }
 }
 
 @media (max-width: 720px) {
+  .pub-main { padding: 32px 16px 48px; }
+  .pub-top { padding: 8px 16px; }
+  .pub-top .product-name { font-size: 16px; }
+  .view-title { font-size: 22px; margin-bottom: 16px; }
+  .search { flex: 1 1 auto; }
+  .t-actions { white-space: normal; }
   .stats { grid-template-columns: 1fr; }
   .field-row { flex-direction: column; gap: 16px; }
   .field-row .field-narrow { flex: 1 1 auto; }
@@ -849,3 +931,90 @@ input[type="file"].input { padding: 7px 8px; }
   width: 26px; height: 26px; border-radius: 6px; flex: 0 0 auto;
   border: 1px solid var(--border-strong);
 }
+
+/* ---------- signed out: the homepage, Sign in and the waitlist ---------- */
+.public { min-height: 100vh; background: var(--surface); display: flex; flex-direction: column; }
+.pub-top {
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+  min-height: 68px; padding: 8px 28px; border-bottom: 1px solid var(--border);
+}
+a.btn { text-decoration: none; }
+.pub-top .brand { min-height: 44px; }
+.btn-lg { min-height: 52px; padding: 12px 22px; font-size: 17px; }
+.pub-main { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 22px; padding: 56px 20px 72px; }
+/* The homepage is a line of words, one button and a picture of the product. */
+.pub-home { width: 100%; max-width: 1080px; display: flex; flex-direction: column; align-items: center; gap: 26px; text-align: center; }
+.pub-home h1 { margin: 0; font-size: clamp(28px, 4.4vw, 44px); line-height: 1.12; letter-spacing: -.02em; max-width: 22ch; }
+.pub-shot {
+  display: block; width: 100%; height: auto; margin-top: 18px;
+  border: 1px solid var(--border-strong); border-radius: 12px; box-shadow: 0 18px 48px rgba(16, 24, 40, .14);
+}
+.pub-hp { position: absolute; left: -9999px; width: 1px; height: 1px; overflow: hidden; }
+.pub-switch { margin: 0; }
+.pub-switch a { color: var(--primary-dark); font-weight: 600; display: inline-flex; align-items: center; min-height: 44px; }
+.login-card {
+  width: 100%; max-width: 420px; background: var(--surface); border: 1px solid var(--border-strong);
+  border-radius: 10px; padding: 28px;
+}
+.login-card h1 { margin: 0 0 18px; font-size: 22px; letter-spacing: -.01em; }
+.login-card p { margin: 0; color: var(--text-soft); }
+.login-card form { display: flex; flex-direction: column; gap: 14px; }
+.input-code { font-size: 24px; letter-spacing: .2em; text-align: center; font-variant-numeric: tabular-nums; }
+.form-msg { margin: 14px 0 0 !important; padding: 10px 12px; border-radius: 8px; background: var(--green-soft); color: var(--green) !important; font-weight: 600; }
+.form-msg.err { background: var(--red-soft); color: var(--red) !important; }
+#view-none .login-card { margin: 40px auto; display: flex; flex-direction: column; gap: 16px; }
+
+/* ---------- terms and privacy ---------- */
+.pub-foot { display: flex; justify-content: center; gap: 8px; padding: 12px 20px 28px; }
+.pub-foot a, .legal-line a { color: var(--text-soft); }
+.pub-foot a { display: inline-flex; align-items: center; min-height: 44px; padding: 0 10px; font-size: 15px; }
+.legal-line { font-size: 14px; }
+.legal-line a { display: inline-block; padding: 12px 0; }
+.legal { width: 100%; max-width: 720px; margin: 0 auto; padding: 48px 20px 40px; flex: 1; }
+.legal h1 { margin: 0 0 4px; font-size: 30px; letter-spacing: -.015em; }
+.legal h2 { margin: 32px 0 8px; font-size: 19px; }
+.legal p, .legal ul { margin: 0 0 12px; }
+.legal ul { padding-left: 22px; }
+.legal li + li { margin-top: 6px; }
+.legal a { color: var(--primary-dark); }
+
+/* ---------- admin ---------- */
+#view-admin .subpanel > * + * { margin-top: 18px; }
+.admin-filters .field { flex: 0 1 220px; }
+#admin-pay-tbody tr[data-pay-building] { cursor: pointer; }
+#admin-pay-tbody tr:not([data-pay-building]), #request-tbody tr, #building-tbody tr { cursor: default; }
+.t-actions { white-space: nowrap; text-align: right; }
+.t-actions .btn { margin: 2px 0 2px 4px; }
+#admin-banner a { color: inherit; font-weight: 700; }
+
+/* ---------- the plain look ---------- */
+/* Evan asked on 2026-12-08 for fewer colours and less styling, closer to a
+   plain accounting app. Colour now only says something: red is overdue,
+   amber is due soon, green is done or on, and blue is the one thing to
+   press. Section tints, coloured card edges and shadows are gone. The tone
+   classes stay in the markup and set nothing, so this block is the place
+   to bring any of it back. */
+:root { --bg: #ffffff; --border: #dde2e8; --shadow: none; --radius: 8px; }
+.tone-amber, .tone-blue, .tone-purple, .tone-green, .tone-slate {
+  --tone: var(--text-soft); --tone-soft: transparent; --tone-line: transparent;
+}
+.group-heading, .status-key {
+  background: none; border: 0; border-radius: 0; padding: 0;
+  font-size: 13px; letter-spacing: .06em; color: var(--text-soft);
+}
+.status-key-overdue { color: var(--red); }
+.status-key-soon { color: var(--amber); }
+.stat { border-left: 1px solid var(--border); }
+.stat .num { color: var(--text); font-size: 28px; }
+.stat-red .num { color: var(--red); }
+.task-card, .task-card.is-overdue, .task-card.is-soon, .task-card.is-done, .info-card, .schedule-card, .bill-panel { border-left: 1px solid var(--border); }
+.info-card:hover, .info-card-static:hover { border-left-color: var(--border-strong); }
+.info-card-static:hover { border-left-color: var(--border); }
+.settings-block { border: 1px solid var(--border); }
+.table th {
+  background: var(--surface); color: var(--text-soft); font-size: 13px;
+  border-bottom: 1px solid var(--border-strong);
+}
+.table tbody tr.row-overdue, .table tbody tr.row-soon, .table tbody tr.row-plain { border-left: 0; }
+.avatar { background: var(--slate-soft); color: var(--slate); border-color: var(--border); }
+.demo-banner { border-bottom-width: 1px; }

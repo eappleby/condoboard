@@ -1,4 +1,4 @@
-// 372 12th board tracker. Billing, a Supabase Edge Function.
+// Self-Managed Building. Billing, a Supabase Edge Function.
 //
 // Turns the repeating charges on the Billing tab into invoices, emails them,
 // collects payment through Stripe and records what Stripe reports back.
@@ -67,7 +67,8 @@ export const ALERT_AFTER = 7;
 export const MAX_PER_PAYMENT = 10;
 
 const DEFAULT_APP_URL = "https://37212th.pages.dev";
-const DEFAULT_FROM = "372 Board <372board@forourschool.org>";
+const DEFAULT_FROM = "372board@forourschool.org";
+const PRODUCT = "Self-Managed Building";
 const MONTHS = ["January", "February", "March", "April", "May", "June",
   "July", "August", "September", "October", "November", "December"];
 const STEP: Record<string, number> = { monthly: 1, quarterly: 3, annual: 12 };
@@ -292,6 +293,30 @@ export function restDb(url: string, key: string, fetchFn: typeof fetch = fetch):
   };
 }
 
+/** One building, as the buildings table has it. */
+export type Building = { id: string; name: string; billing?: boolean; paused?: boolean };
+
+// Stripe's event ids are unique everywhere, so this table has no building.
+const NO_BUILDING = new Set(["billing_events", "buildings"]);
+
+/**
+ * The same database, narrowed to one building. The service key sees every
+ * building's rows, so every read and change names the building here, once,
+ * and no query in the billing code can forget it.
+ */
+export function scopedDb(db: Db, buildingId: string): Db {
+  const within = (table: string, f: Filter = {}): Filter =>
+    NO_BUILDING.has(table) ? f : { ...f, eq: { ...(f.eq || {}), building_id: buildingId } };
+  const stamp = (table: string, rows: any) => NO_BUILDING.has(table) ? rows
+    : Array.isArray(rows) ? rows.map((r) => ({ ...r, building_id: buildingId })) : { ...rows, building_id: buildingId };
+  return {
+    select: (table, f) => db.select(table, within(table, f)),
+    insert: (table, rows, opts) => db.insert(table, stamp(table, rows), opts),
+    update: (table, patch, f) => db.update(table, patch, within(table, f)),
+    rpc: (fn, args) => db.rpc(fn, { ...(args || {}), p_building: buildingId }),
+  };
+}
+
 // ---------------------------------------------------------------------------
 // Stripe, over its REST API.
 // ---------------------------------------------------------------------------
@@ -379,7 +404,18 @@ export async function verifyStripeSignature(
 // the logo and a card with a coloured left edge. Keep the two in step.
 // ---------------------------------------------------------------------------
 
-export type Message = { to: string; subject: string; html: string };
+export type Message = { to: string; subject: string; html: string; fromName?: string };
+/** The site's address and the building an email is for. A bare address means no building. */
+export type Site = { url: string; building: string };
+function siteOf(site: string | Site): Site {
+  return typeof site === "string" ? { url: site, building: PRODUCT } : site;
+}
+/** "372 12th <board@example.org>" from a building's name and FROM_EMAIL, which may hold a name of its own. */
+export function senderFor(name: string | undefined, from: string): string {
+  const address = (String(from).match(/<([^>]+)>/) || [null, String(from)])[1]!.trim();
+  const shown = String(name || PRODUCT).replace(/[<>"\r\n]/g, "").trim() || PRODUCT;
+  return `${shown} <${address}>`;
+}
 
 const FONT = "-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif";
 const TONE = {
@@ -413,7 +449,7 @@ export function toPlain(html: string): string {
 }
 
 type Note = {
-  site: string;
+  site: string | Site;
   /** Top right of the header, a label over a bold line. */
   right: [string, string];
   greeting?: string;
@@ -432,14 +468,15 @@ type Note = {
 };
 
 export function noteHtml(n: Note): string {
-  const site = n.site.replace(/\/$/, "");
+  const brand = siteOf(n.site);
+  const site = brand.url.replace(/\/$/, "");
   const billing = escapeHtml(site + "/" + (n.to || "mine"));
   const home = escapeHtml(site + "/");
   const c = TONE[n.tone];
   const link = (href: string, inner: string) => `<a href="${href}" style="color:inherit;text-decoration:none">${inner}</a>`;
   const header = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>` +
-    `<td width="56" valign="middle">${link(home, `<img src="${escapeHtml(site)}/mute/logo.png" width="48" height="48" alt="372 12th" style="display:block;border:0;border-radius:11px">`)}</td>` +
-    `<td valign="middle" style="font-size:26px;font-weight:800;letter-spacing:-.02em;line-height:1;color:#16202b">${link(home, `372 <span style="color:#4a2f8f">12<span style="font-size:15px;vertical-align:top;letter-spacing:.03em">TH</span></span>`)}</td>` +
+    `<td width="56" valign="middle">${link(home, `<img src="${escapeHtml(site)}/mute/logo.png" width="48" height="48" alt="${PRODUCT}" style="display:block;border:0;border-radius:11px">`)}</td>` +
+    `<td valign="middle" style="font-size:22px;font-weight:800;letter-spacing:-.01em;line-height:1.15;color:#16202b">${link(home, escapeHtml(brand.building))}</td>` +
     `<td valign="middle" align="right" style="font-size:14px;color:#47576a;line-height:1.4">${link(billing, `${escapeHtml(n.right[0])}<br><strong style="color:#16202b;font-size:16px">${escapeHtml(n.right[1])}</strong>`)}</td>` +
     `</tr></table>`;
   const card = `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:separate;margin:0 0 12px"><tr>` +
@@ -508,7 +545,7 @@ function hello(p: Person): string | undefined {
   return f ? `Hi ${f},` : undefined;
 }
 
-export function invoiceEmail(inv: Invoice, unit: Unit, to: Person, site: string): Message {
+export function invoiceEmail(inv: Invoice, unit: Unit, to: Person, site: string | Site): Message {
   const auto = onAutopay(unit);
   return {
     to: to.email!,
@@ -524,7 +561,7 @@ export function invoiceEmail(inv: Invoice, unit: Unit, to: Person, site: string)
   };
 }
 
-export function receiptEmail(invs: Invoice[], unit: Unit, to: Person, how: string, site: string): Message {
+export function receiptEmail(invs: Invoice[], unit: Unit, to: Person, how: string, site: string | Site): Message {
   const total = invs.reduce((n, i) => n + i.amount_cents, 0);
   return {
     to: to.email!,
@@ -537,7 +574,7 @@ export function receiptEmail(invs: Invoice[], unit: Unit, to: Person, how: strin
   };
 }
 
-export function failedEmail(invs: Invoice[], unit: Unit, to: Person, reason: string, site: string): Message {
+export function failedEmail(invs: Invoice[], unit: Unit, to: Person, reason: string, site: string | Site): Message {
   const total = invs.reduce((n, i) => n + i.amount_cents, 0);
   return {
     to: to.email!,
@@ -552,7 +589,7 @@ export function failedEmail(invs: Invoice[], unit: Unit, to: Person, reason: str
   };
 }
 
-export function pastDueEmail(inv: Invoice, unit: Unit, to: Person, today: string, site: string): Message {
+export function pastDueEmail(inv: Invoice, unit: Unit, to: Person, today: string, site: string | Site): Message {
   const days = dayDiff(inv.due_date, today);
   return {
     to: to.email!,
@@ -566,7 +603,7 @@ export function pastDueEmail(inv: Invoice, unit: Unit, to: Person, today: string
   };
 }
 
-export function autopayOffEmail(unit: Unit, to: Person, site: string): Message {
+export function autopayOffEmail(unit: Unit, to: Person, site: string | Site): Message {
   return {
     to: to.email!,
     subject: `Autopay is off for ${unitLabel(unit)}`,
@@ -579,12 +616,12 @@ export function autopayOffEmail(unit: Unit, to: Person, site: string): Message {
   };
 }
 
-export function managerEmail(to: Person, oldName: string | null, newName: string | null, site: string): Message {
+export function managerEmail(to: Person, oldName: string | null, newName: string | null, site: string | Site): Message {
   return {
     to: to.email!,
     subject: newName ? `Billing is now managed by ${newName}` : "Nobody is managing billing",
     html: noteHtml({
-      site, to: "billing", right: ["Billing", "372 12th"], greeting: hello(to), tone: "amber",
+      site, to: "billing", right: ["Billing", siteOf(site).building], greeting: hello(to), tone: "amber",
       title: "The banking responsibility has a new holder",
       pill: newName ? `Now ${newName}` : "Now unassigned",
       lines: [
@@ -599,10 +636,10 @@ export function managerEmail(to: Person, oldName: string | null, newName: string
   };
 }
 
-export function boardAlertEmail(to: Person, title: string, pill: string, lines: string[], site: string): Message {
+export function boardAlertEmail(to: Person, title: string, pill: string, lines: string[], site: string | Site): Message {
   return {
     to: to.email!, subject: `${title}: ${pill}`,
-    html: noteHtml({ site, to: "billing", right: ["Billing", "372 12th"], greeting: hello(to), tone: "red", title, pill,
+    html: noteHtml({ site, to: "billing", right: ["Billing", siteOf(site).building], greeting: hello(to), tone: "red", title, pill,
       lines: lines.map(escapeHtml), button: "Open billing" }),
   };
 }
@@ -649,14 +686,20 @@ const FROM: Record<string, string[]> = {
   failed: ["processing"],
 };
 
-export function createBilling(deps: Deps) {
-  const { db, stripe, mail } = deps;
-  const site = (deps.appUrl || DEFAULT_APP_URL).replace(/\/$/, "");
+/**
+ * Billing for one building. Every read and change goes through a database
+ * narrowed to that building, and every email carries its name.
+ */
+export function createBilling(deps: Deps, building: Building) {
+  const { stripe, mail } = deps;
+  const db = scopedDb(deps.db, building.id);
+  const siteUrl = (deps.appUrl || DEFAULT_APP_URL).replace(/\/$/, "");
+  const site: Site = { url: siteUrl, building: building.name };
   const clock = deps.now || (() => new Date());
   const today = () => localParts(clock()).ymd;
 
   async function settings() {
-    return (await db.select("billing_settings", { eq: { id: 1 } }))[0] ||
+    return (await db.select("billing_settings"))[0] ||
       { enabled: false, cards_enabled: true, card_percent: 2.9, card_fixed_cents: 30 };
   }
   async function unitById(id: string): Promise<Unit | null> {
@@ -677,7 +720,7 @@ export function createBilling(deps: Deps) {
   }
   async function send(msgs: Message[]): Promise<number> {
     let n = 0;
-    for (const m of msgs) if (await mail(m).catch(() => false)) n++;
+    for (const m of msgs) if (await mail({ ...m, fromName: building.name }).catch(() => false)) n++;
     return n;
   }
   async function tellManager(title: string, pill: string, lines: string[]) {
@@ -687,7 +730,7 @@ export function createBilling(deps: Deps) {
 
   /** What an email may do, worked out the same way as the proxy in functions/_role.js. */
   async function whoFor(email: string, admin: boolean): Promise<Who> {
-    const row = (await db.rpc("billing_whoami", { p_email: email })) || {};
+    const row = (await db.rpc("smb_whoami", { p_email: email })) || {};
     const board = admin || row.on_board === true;
     return {
       email, name: row.name || null, board,
@@ -766,8 +809,8 @@ export function createBilling(deps: Deps) {
       payment_method_options: { us_bank_account: { financial_connections: { permissions: ["payment_method"] } } },
       setup_intent_data: { metadata: meta },
       metadata: meta,
-      success_url: site + "/mine?linked={CHECKOUT_SESSION_ID}",
-      cancel_url: site + "/mine",
+      success_url: siteUrl + "/mine?linked={CHECKOUT_SESSION_ID}",
+      cancel_url: siteUrl + "/mine",
     });
     return { url: s.url };
   }
@@ -993,8 +1036,8 @@ export function createBilling(deps: Deps) {
         line_items: lineItems(invs, fee),
         payment_intent_data: { metadata: { ...meta, method: "card", fee_cents: fee } },
         metadata: meta,
-        success_url: site + "/mine?paid={CHECKOUT_SESSION_ID}",
-        cancel_url: site + "/mine",
+        success_url: siteUrl + "/mine?paid={CHECKOUT_SESSION_ID}",
+        cancel_url: siteUrl + "/mine",
       });
       return { url: session.url };
     }
@@ -1018,8 +1061,8 @@ export function createBilling(deps: Deps) {
       line_items: lineItems(invs, 0),
       payment_intent_data: { setup_future_usage: "off_session", metadata: { ...meta, method: "bank", fee_cents: 0 } },
       metadata: meta,
-      success_url: site + "/mine?paid={CHECKOUT_SESSION_ID}",
-      cancel_url: site + "/mine",
+      success_url: siteUrl + "/mine?paid={CHECKOUT_SESSION_ID}",
+      cancel_url: siteUrl + "/mine",
     });
     return { url: session.url };
   }
@@ -1326,8 +1369,40 @@ function json(body: unknown, status = 200): Response {
 }
 
 export function createHandler(deps: Deps, env: Env) {
-  const b = createBilling(deps);
   const clock = deps.now || (() => new Date());
+  const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  const billingFor = (b: Building) => createBilling(deps, b);
+  // Buildings with billing, oldest first. The service key reads them all.
+  async function billed(): Promise<Building[]> {
+    return (await deps.db.select("buildings", { eq: { billing: true }, order: "created_at.asc" }))
+      .filter((b: Building) => !b.paused);
+  }
+
+  /**
+   * The building a Stripe event belongs to, found from the apartment,
+   * payment or bank authorization it names. While one building has
+   * billing, an event that names none of them is that building's.
+   */
+  async function buildingOfEvent(event: any): Promise<Building | null> {
+    const all = await billed();
+    const o = (event && event.data && event.data.object) || {};
+    const byId = (id: unknown) => all.find((b) => b.id === id) || null;
+    const unitId = o.metadata && o.metadata.unit_id;
+    if (unitId) {
+      const u = (await deps.db.select("billing_units", { eq: { id: String(unitId) } }))[0];
+      if (u) return byId(u.building_id);
+    }
+    const pi = o.object === "payment_intent" ? o.id : typeof o.payment_intent === "string" ? o.payment_intent : o.payment_intent && o.payment_intent.id;
+    if (pi) {
+      const p = (await deps.db.select("billing_payments", { eq: { stripe_pi: String(pi) } }))[0];
+      if (p) return byId(p.building_id);
+    }
+    if (o.object === "mandate" && o.id) {
+      const u = (await deps.db.select("billing_units", { eq: { pm_mandate: String(o.id) } }))[0];
+      if (u) return byId(u.building_id);
+    }
+    return all.length === 1 ? all[0] : null;
+  }
 
   return async function handle(req: Request): Promise<Response> {
     const url = new URL(req.url);
@@ -1339,17 +1414,39 @@ export function createHandler(deps: Deps, env: Env) {
         const ok = await verifyStripeSignature(raw, req.headers.get("stripe-signature") || "",
           env.webhookSecret, Math.floor(clock().getTime() / 1000));
         if (!ok) return json({ error: "The signature does not match STRIPE_WEBHOOK_SECRET." }, 400);
-        return json(await b.handleEvent(JSON.parse(raw)));
+        const event = JSON.parse(raw);
+        const building = await buildingOfEvent(event);
+        if (!building) return json({ ignored: "No building with billing matches this event." });
+        return json(await billingFor(building).handleEvent(event));
       }
 
-      if (route === "run") return json(await b.run({ only: url.searchParams.get("only") }));
+      if (route === "run") {
+        // One building's trouble must not stop the next one's invoices.
+        const runs: Record<string, unknown>[] = [];
+        for (const b of await billed()) {
+          try {
+            runs.push({ building: b.name, ...(await billingFor(b).run({ only: url.searchParams.get("only") })) });
+          } catch (e) {
+            console.error(e);
+            runs.push({ building: b.name, error: (e as Error).message || String(e) });
+          }
+        }
+        return json({ buildings: runs });
+      }
 
       if (!(await env.isService(req))) {
-        return json({ error: "Open the site at its Cloudflare Access address." }, 401);
+        return json({ error: "Open the site and sign in." }, 401);
       }
-      const email = String(req.headers.get("x-372-email") || "").trim().toLowerCase();
+      const email = String(req.headers.get("x-smb-email") || req.headers.get("x-372-email") || "").trim().toLowerCase();
       if (!email) return json({ error: "The request does not say who is signed in." }, 401);
-      const who = await b.whoFor(email, req.headers.get("x-372-admin") === "1");
+      const buildingId = String(req.headers.get("x-smb-building") || "");
+      const building: Building | null = UUID.test(buildingId)
+        ? (await deps.db.select("buildings", { eq: { id: buildingId } }))[0] || null : null;
+      if (!building) return json({ error: "The request does not say which building it is for." }, 400);
+      if (!building.billing) return json({ error: "Billing is not switched on for " + building.name + "." }, 403);
+      const b = billingFor(building);
+      const admin = (req.headers.get("x-smb-admin") || req.headers.get("x-372-admin")) === "1";
+      const who = await b.whoFor(email, admin);
       if (!who.board && !who.unitId) return json({ error: "This login is not tied to an apartment." }, 403);
 
       if (route === "me") return json(await b.me(who));
@@ -1398,7 +1495,7 @@ if (import.meta.main) {
       const resp = await fetch(`https://api.cloudmailin.com/api/v0.1/${encodeURIComponent(mailUser)}/messages`, {
         method: "POST",
         headers: { Authorization: `Bearer ${mailKey}`, "Content-Type": "application/json" },
-        body: JSON.stringify({ from, to: m.to, subject: m.subject, html: m.html, plain: toPlain(m.html) }),
+        body: JSON.stringify({ from: senderFor(m.fromName, from), to: m.to, subject: m.subject, html: m.html, plain: toPlain(m.html) }),
       });
       if (!resp.ok) console.error("CloudMailin refused an email", resp.status, await resp.text().catch(() => ""));
       return resp.ok;
@@ -1409,7 +1506,7 @@ if (import.meta.main) {
     webhookSecret: Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "",
     // This function is deployed without the gateway's JWT check, because
     // Stripe cannot send one. So the service key is checked here: either it
-    // is the key this function was given, or it reads billing_settings,
+    // is the key this function was given, or it reads the buildings table,
     // which no other key can.
     isService: async (req) => {
       const bearer = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
@@ -1418,7 +1515,7 @@ if (import.meta.main) {
       if (checked.has(bearer)) return checked.get(bearer)!;
       let ok = false;
       try {
-        const r = await fetch(SUPABASE_URL + "/rest/v1/billing_settings?select=id&limit=1",
+        const r = await fetch(SUPABASE_URL + "/rest/v1/buildings?select=id&limit=1",
           { headers: { apikey: bearer, Authorization: `Bearer ${bearer}` } });
         const rows = r.ok ? await r.json() : [];
         ok = Array.isArray(rows) && rows.length > 0;

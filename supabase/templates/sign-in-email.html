@@ -1,0 +1,14 @@
+<!-- Self-Managed Building. The sign-in email.
+
+     Paste this into Supabase, Authentication, Emails, Templates, Magic Link,
+     with the subject "Your sign-in code". It shows the code to type and a
+     link that opens the site's own Sign in page with a one time token.
+     The site shows a button there, so a mail scanner opening the link
+     signs nobody in. -->
+<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:16px;line-height:1.5;color:#16202b;max-width:480px;margin:0 auto;padding:24px 12px">
+  <p style="margin:0 0 16px;font-size:18px;font-weight:700">Self-Managed Building</p>
+  <p style="margin:0 0 8px">Your sign-in code:</p>
+  <p style="margin:0 0 20px;font-size:32px;font-weight:700;letter-spacing:4px">{{ .Token }}</p>
+  <p style="margin:0 0 20px"><a href="{{ .SiteURL }}/login?token_hash={{ .TokenHash }}" style="display:inline-block;background:#1d4ed8;color:#ffffff;text-decoration:none;font-weight:600;padding:12px 20px;border-radius:8px">Sign in</a></p>
+  <p style="margin:0;color:#47576a;font-size:14px">If you did not ask to sign in, ignore this email.</p>
+</div>

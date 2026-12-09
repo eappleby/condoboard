@@ -1,7 +1,8 @@
-// 372 12th board tracker. The reminder emails, a Supabase Edge Function.
+// Self-Managed Building. The reminder emails, a Supabase Edge Function.
 //
 // The cron job in supabase/reminders-cron.sql calls this every hour. Each run
-// works out the hour in New York and sends whatever is due at that hour:
+// goes through the buildings one at a time, works out the hour in New York
+// and sends whatever is due for that building at that hour:
 //
 //   Monthly summary   9AM on the chosen day of the month, to the board
 //                     address on the Notifications tab
@@ -37,7 +38,8 @@
 // Secrets:
 //   CLOUDMAILIN_USERNAME   required, from the CloudMailin outbound account
 //   CLOUDMAILIN_API_KEY    required
-//   FROM_EMAIL             sender. Defaults to 372 Board <372board@forourschool.org>
+//   FROM_EMAIL             the sending address. Each email shows its building's
+//                          name in front of it. Defaults to 372board@forourschool.org
 //   APP_URL                optional. The site address. It serves the logo,
 //                          every name in an email links into it, and the
 //                          mute links point at it.
@@ -119,7 +121,8 @@ const CORS = {
 
 // Where the logo is fetched from when APP_URL is not set.
 const DEFAULT_APP_URL = "https://37212th.pages.dev";
-const DEFAULT_FROM = "372 Board <372board@forourschool.org>";
+const DEFAULT_FROM = "372board@forourschool.org";
+const PRODUCT = "Self-Managed Building";
 
 /** The hour, New York time, for the summary and for due notices. */
 export const SUMMARY_HOUR = 9;
@@ -334,6 +337,15 @@ const L = {
 // The site reads the path and opens that tab or record.
 let SITE = DEFAULT_APP_URL;
 function setSite(appUrl?: string | null) { SITE = (appUrl || DEFAULT_APP_URL).replace(/\/$/, ""); }
+// The building an email is for. Its name heads every email and subject.
+let BUILDING = PRODUCT;
+export function setBuilding(name?: string | null) { BUILDING = String(name || "").trim() || PRODUCT; }
+/** "372 12th <board@example.org>" from a building's name and FROM_EMAIL, which may hold a name of its own. */
+export function senderFor(name: string, from: string): string {
+  const address = (String(from).match(/<([^>]+)>/) || [null, String(from)])[1]!.trim();
+  const shown = String(name || PRODUCT).replace(/[<>"\r\n]/g, "").trim() || PRODUCT;
+  return `${shown} <${address}>`;
+}
 function href(path: string): string {
   return escapeHtml(SITE + "/" + (path || ""));
 }
@@ -362,8 +374,8 @@ function pill(text: string, tone: ToneName): string {
 /** Logo and name on the left, a link on the right. */
 function headerHtml(rightTop: string, rightBold: string, path: string): string {
   return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>` +
-    `<td width="56" valign="middle">${a("", `<img src="${escapeHtml(SITE)}/mute/logo.png" width="48" height="48" alt="372 12th" style="display:block;border:0;border-radius:11px">`)}</td>` +
-    `<td valign="middle" style="font-size:26px;font-weight:800;letter-spacing:-.02em;line-height:1;color:#16202b">${a("", `372 <span style="color:#4a2f8f">12<span style="font-size:15px;vertical-align:top;letter-spacing:.03em">TH</span></span>`)}</td>` +
+    `<td width="56" valign="middle">${a("", `<img src="${escapeHtml(SITE)}/mute/logo.png" width="48" height="48" alt="${PRODUCT}" style="display:block;border:0;border-radius:11px">`)}</td>` +
+    `<td valign="middle" style="font-size:22px;font-weight:800;letter-spacing:-.01em;line-height:1.15;color:#16202b">${a("", escapeHtml(BUILDING))}</td>` +
     `<td valign="middle" align="right" style="font-size:14px;color:#47576a;line-height:1.4">${a(path, `${escapeHtml(rightTop)}<br><strong style="color:#16202b;font-size:16px">${escapeHtml(rightBold)}</strong>`)}</td>` +
     `</tr></table>`;
 }
@@ -533,7 +545,7 @@ export function buildDigest(
 
   return {
     html: wrap(parts),
-    subject: `372 12th board summary: ${headline}`,
+    subject: `${BUILDING} board summary: ${headline}`,
     taskIds: [...overdue, ...ahead, ...after, ...later].map((t) => t.id),
     counts: { overdue: overdue.length, ahead: ahead.length, after: after.length, later: later.length },
   };
@@ -797,22 +809,13 @@ function jwtRole(token: string): string | null {
 }
 
 /**
- * Previews and Send now show board data, so they need the service key, which
- * only the Access protected proxy has. Until lockdown.sql has run, the anon
- * key reads everything anyway, so a preview gives nothing away.
+ * Previews, Send now and the internal mailer need the service key, which
+ * only the site's proxy has. Nothing else may ask for them.
  */
-async function mayPreview(req: Request): Promise<boolean> {
+function isService(req: Request): boolean {
   const bearer = (req.headers.get("authorization") || "").replace(/^Bearer\s+/i, "");
   const service = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
-  if (bearer && (bearer === service || jwtRole(bearer) === "service_role")) return true;
-  const anon = Deno.env.get("SUPABASE_ANON_KEY");
-  if (!anon) return false;
-  try {
-    const r = await fetch(Deno.env.get("SUPABASE_URL") + "/rest/v1/reminder_settings?select=id&limit=1",
-      { headers: { apikey: anon, Authorization: `Bearer ${anon}` } });
-    const rows = r.ok ? await r.json() : [];
-    return Array.isArray(rows) && rows.length > 0;
-  } catch { return false; }
+  return !!bearer && (bearer === service || jwtRole(bearer) === "service_role");
 }
 
 const TASK_SELECT = "id,title,due_date,send_reminders,mute_token,role:board_roles(name,member:board_members(id,name,email))";
@@ -821,6 +824,9 @@ const SCHEDULE_SELECT = "id,name,description,position,remind_days,remind_hour," 
   "schedule_slot_ranges(start_date,end_date,position)," +
   "schedule_slot_people(id,muted,mute_token,position,member:board_members(id,name,email)))";
 
+type Building = { id: string; name: string; paused?: boolean };
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
 if (import.meta.main) {
   Deno.serve(async (req) => {
     if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
@@ -828,10 +834,35 @@ if (import.meta.main) {
       const url = new URL(req.url);
       const dry = url.searchParams.get("dry") === "1";
       const force = url.searchParams.get("force") === "1";
+      const mail = url.searchParams.get("mail") === "1";
       const kind = url.searchParams.get("kind") || "summary";
 
-      if ((dry || force) && !(await mayPreview(req))) {
-        return json({ error: "Previews need the board login. Open the site at its Cloudflare Access address." }, 403);
+      if ((dry || force || mail) && !isService(req)) {
+        return json({ error: "Previews need the board login. Open the site and sign in." }, 403);
+      }
+
+      const user = Deno.env.get("CLOUDMAILIN_USERNAME");
+      const key = Deno.env.get("CLOUDMAILIN_API_KEY");
+      const fromAddress = Deno.env.get("FROM_EMAIL") ?? DEFAULT_FROM;
+      const appUrl = Deno.env.get("APP_URL") ?? null;
+
+      // ---------- the site's own emails ----------
+      // The Pages Functions have no mail keys, so they send through here:
+      // the waitlist notice and the welcome to a new building.
+      if (mail) {
+        if (!user || !key) return json({ error: "CLOUDMAILIN_USERNAME and CLOUDMAILIN_API_KEY must both be set" }, 500);
+        const m = await req.json().catch(() => null);
+        const to = m && (Array.isArray(m.to) ? m.to : [m.to]).map((x: unknown) => String(x || "").trim()).filter(Boolean);
+        if (!m || !to.length || !m.subject || !m.html) return json({ error: "to, subject and html are required" }, 400);
+        setSite(appUrl);
+        setBuilding(PRODUCT);
+        const html = wrap([card("#1d4ed8", headerHtml("Open", "the site", "")), card("#d9dee5", String(m.html))]);
+        let sent = 0;
+        for (const one of to.slice(0, 20)) {
+          const r = await sendMail({ to: one, subject: String(m.subject).slice(0, 200), html }, { user, key, from: senderFor(PRODUCT, fromAddress) });
+          if (r.ok) sent++;
+        }
+        return json({ sent }, sent ? 200 : 502);
       }
 
       const supabase = createClient(
@@ -839,151 +870,180 @@ if (import.meta.main) {
         Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
       );
 
-      const { data: row, error: sErr } = await supabase
-        .from("reminder_settings").select("*").eq("id", 1).single();
-      if (sErr) throw sErr;
-      const settings = row as Settings;
+      // A preview or Send now is for the building open in the site, which
+      // the proxy names. The hourly run goes through every building.
+      const wanted = req.headers.get("x-smb-building") || "";
+      if ((dry || force) && !UUID.test(wanted)) return json({ error: "The request does not say which building it is for." }, 400);
+      let bq = supabase.from("buildings").select("id,name,paused").order("created_at");
+      if (dry || force) bq = bq.eq("id", wanted);
+      const { data: bdata, error: bErr } = await bq;
+      if (bErr) throw bErr;
+      const buildings = ((bdata ?? []) as Building[]).filter((b) => dry || force || !b.paused);
+      if ((dry || force) && !buildings.length) return json({ error: "That building does not exist." }, 404);
 
       const local = localParts(new Date());
       const today = local.ymd;
       const now = asDate(today);
-      const appUrl = Deno.env.get("APP_URL") ?? null;
 
-      const { data: tdata, error: tErr } = await supabase
-        .from("responsibilities")
-        .select(TASK_SELECT)
-        // in_progress is a retired value that still counts as active.
-        .in("status", ["open", "in_progress"])
-        .not("due_date", "is", null)
-        .order("due_date");
-      if (tErr) throw tErr;
-      const tasks = (tdata ?? []) as unknown as Task[];
+      // Everything below is for one building. Each query names it, since
+      // the service key sees every building's rows.
+      async function forBuilding(b: Building): Promise<Response | Record<string, unknown>> {
+        setBuilding(b.name);
+        const { data: row, error: sErr } = await supabase
+          .from("reminder_settings").select("*").eq("building_id", b.id).single();
+        if (sErr) throw sErr;
+        const settings = row as Settings;
 
-      // Not fatal. The summary still goes out without the rotation table.
-      const { data: sched } = await supabase.from("schedules").select(SCHEDULE_SELECT);
-      const schedules = (sched ?? []) as unknown as Schedule[];
+        const { data: tdata, error: tErr } = await supabase
+          .from("responsibilities")
+          .select(TASK_SELECT)
+          .eq("building_id", b.id)
+          // in_progress is a retired value that still counts as active.
+          .in("status", ["open", "in_progress"])
+          .not("due_date", "is", null)
+          .order("due_date");
+        if (tErr) throw tErr;
+        const tasks = (tdata ?? []) as unknown as Task[];
 
-      const { laterEnd } = coveredMonths(now);
-      const summaryTasks = tasks.filter((t) => t.due_date <= iso(laterEnd));
-      const digestOpts = { now, appUrl, schedules };
+        // Not fatal. The summary still goes out without the rotation table.
+        const { data: sched } = await supabase.from("schedules").select(SCHEDULE_SELECT).eq("building_id", b.id);
+        const schedules = (sched ?? []) as unknown as Schedule[];
 
-      // ---------- previews ----------
-      if (dry) {
-        let messages: Message[] = [];
-        let note = "";
-        if (kind === "due") {
-          messages = buildDueNotices(tasks, today, { appUrl });
-          if (!messages.length) {
-            const next = tasks.filter((t) => t.send_reminders && holderEmail(t))
-              .map((t) => nextNoticeDate(t.due_date, today)).sort()[0];
-            if (next) {
-              messages = buildDueNotices(tasks, next, { appUrl });
-              note = `Nothing goes out today. The next notice goes out ${prettyDate(next)}.`;
-            } else {
-              const sample = sampleDueNotice(tasks, today, { appUrl });
-              if (sample) messages = [sample.msg];
-              note = sample
-                ? `No responsibility with a role holder's email has reminder emails turned on, so this is a sample made from ${sample.title}.`
-                : "There is no active responsibility with a due date to make a sample from.";
+        const { laterEnd } = coveredMonths(now);
+        const summaryTasks = tasks.filter((t) => t.due_date <= iso(laterEnd));
+        const digestOpts = { now, appUrl, schedules };
+
+        // ---------- previews ----------
+        if (dry) {
+          let messages: Message[] = [];
+          let note = "";
+          if (kind === "due") {
+            messages = buildDueNotices(tasks, today, { appUrl });
+            if (!messages.length) {
+              const next = tasks.filter((t) => t.send_reminders && holderEmail(t))
+                .map((t) => nextNoticeDate(t.due_date, today)).sort()[0];
+              if (next) {
+                messages = buildDueNotices(tasks, next, { appUrl });
+                note = `Nothing goes out today. The next notice goes out ${prettyDate(next)}.`;
+              } else {
+                const sample = sampleDueNotice(tasks, today, { appUrl });
+                if (sample) messages = [sample.msg];
+                note = sample
+                  ? `No responsibility with a role holder's email has reminder emails turned on, so this is a sample made from ${sample.title}.`
+                  : "There is no active responsibility with a due date to make a sample from.";
+              }
             }
+            if (!settings.due_notices_enabled) note = (note + " Due notices are off, so nothing is sent.").trim();
+          } else if (kind === "schedule") {
+            const items = scheduleItems(schedules, today, local.weekday, null);
+            let day = today;
+            let found = items;
+            if (!items.length) {
+              const next = nextScheduleDay(schedules, today);
+              if (next) { day = next.day; found = next.items; note = `Nothing goes out today. The next reminder goes out ${prettyDate(day)}.`; }
+            }
+            messages = found.map((it) => buildScheduleReminder(it, day, { appUrl }));
+            if (!messages.length) {
+              const sample = sampleScheduleReminder(schedules, today, { appUrl });
+              if (sample) messages = [sample];
+              note = sample
+                ? "No reminder goes out in the next two weeks, so this is a sample. Check the days, time and people on each schedule."
+                : "There is no schedule row with dates to make a sample from.";
+            }
+            if (!settings.schedule_reminders_enabled) note = (note + " Schedule reminders are off, so nothing is sent.").trim();
+          } else {
+            messages = buildMessages(summaryTasks, settings, digestOpts);
+            if (!messages.length) {
+              const d = buildDigest(summaryTasks, digestOpts);
+              messages = [{ to: "no address set", subject: d.subject, html: d.html }];
+            }
+            if (!settings.reminders_enabled) note = "The monthly summary is set to Never, so nothing is sent.";
           }
-          if (!settings.due_notices_enabled) note = (note + " Due notices are off, so nothing is sent.").trim();
-        } else if (kind === "schedule") {
-          const items = scheduleItems(schedules, today, local.weekday, null);
-          let day = today;
-          let found = items;
-          if (!items.length) {
-            const next = nextScheduleDay(schedules, today);
-            if (next) { day = next.day; found = next.items; note = `Nothing goes out today. The next reminder goes out ${prettyDate(day)}.`; }
+          return json({
+            preview: true,
+            kind,
+            note,
+            wouldSend: messages.length,
+            recipients: messages.map((m) => ({ to: m.to, subject: m.subject })),
+            subject: messages[0]?.subject ?? "",
+            html: messages[0]?.html ?? "",
+          });
+        }
+
+        if (!user || !key) return json({ error: "CLOUDMAILIN_USERNAME and CLOUDMAILIN_API_KEY must both be set" }, 500);
+        const cfg = { user, key, from: senderFor(b.name, fromAddress) };
+
+        const results: Record<string, unknown>[] = [];
+        let ok = 0;
+        async function deliver(m: Message) {
+          const r = await sendMail(m, cfg);
+          results.push({ to: m.to, subject: m.subject, ok: r.ok, response: r.response });
+          if (!r.ok) return false;
+          ok++;
+          if (m.log?.length) {
+            await supabase.from("notifications_sent").upsert(
+              m.log.map((l) => ({ ...l, recipient: m.to.toLowerCase(), sent_on: today })),
+              { onConflict: "kind,ref_id,recipient,sent_on", ignoreDuplicates: true },
+            );
           }
-          messages = found.map((it) => buildScheduleReminder(it, day, { appUrl }));
-          if (!messages.length) {
-            const sample = sampleScheduleReminder(schedules, today, { appUrl });
-            if (sample) messages = [sample];
-            note = sample
-              ? "No reminder goes out in the next two weeks, so this is a sample. Check the days, time and people on each schedule."
-              : "There is no schedule row with dates to make a sample from.";
+          return true;
+        }
+
+        // ---------- monthly summary ----------
+        const summaryDue = force || (settings.reminders_enabled && local.hour === SUMMARY_HOUR &&
+          isSendDay(settings, now) && !alreadySentToday(settings, today));
+        if (summaryDue) {
+          const messages = buildMessages(summaryTasks, settings, digestOpts);
+          let any = false;
+          for (const m of messages) any = (await deliver(m)) || any;
+          if (any) {
+            await supabase.from("reminder_settings")
+              .update({ last_sent_at: new Date().toISOString() }).eq("building_id", b.id);
           }
-          if (!settings.schedule_reminders_enabled) note = (note + " Schedule reminders are off, so nothing is sent.").trim();
-        } else {
-          messages = buildMessages(summaryTasks, settings, digestOpts);
-          if (!messages.length) {
-            const d = buildDigest(summaryTasks, digestOpts);
-            messages = [{ to: "no address set", subject: d.subject, html: d.html }];
+          if (force) {
+            return json({ test: true, sent: ok, results, skipped: messages.length ? undefined : "No recipient is set on the Notifications tab." });
           }
-          if (!settings.reminders_enabled) note = "The monthly summary is set to Never, so nothing is sent.";
         }
-        return json({
-          preview: true,
-          kind,
-          note,
-          wouldSend: messages.length,
-          recipients: messages.map((m) => ({ to: m.to, subject: m.subject })),
-          subject: messages[0]?.subject ?? "",
-          html: messages[0]?.html ?? "",
-        });
+
+        // Notices and schedule reminders already sent today. The ids in
+        // them are unique across buildings.
+        const { data: logged } = await supabase.from("notifications_sent")
+          .select("kind,ref_id,recipient").eq("sent_on", today);
+        const sent = new Set((logged ?? []).map((l: { kind: string; ref_id: string; recipient: string }) =>
+          `${l.kind}:${l.ref_id}:${l.recipient}`));
+
+        // ---------- due notices ----------
+        if (settings.due_notices_enabled && local.hour === NOTICE_HOUR) {
+          const messages = buildDueNotices(tasks, today, {
+            appUrl,
+            skip: (id, email) => sent.has(`due:${id}:${email.toLowerCase()}`),
+          });
+          for (const m of messages) await deliver(m);
+        }
+
+        // ---------- schedule reminders ----------
+        if (settings.schedule_reminders_enabled) {
+          const items = scheduleItems(schedules, today, local.weekday, local.hour)
+            .filter((it) => !sent.has(`schedule:${it.person.id}:${(it.person.member?.email || "").trim().toLowerCase()}`));
+          for (const it of items) await deliver(buildScheduleReminder(it, today, { appUrl }));
+        }
+
+        return { building: b.name, sent: ok, results };
       }
 
-      const user = Deno.env.get("CLOUDMAILIN_USERNAME");
-      const key = Deno.env.get("CLOUDMAILIN_API_KEY");
-      if (!user || !key) return json({ error: "CLOUDMAILIN_USERNAME and CLOUDMAILIN_API_KEY must both be set" }, 500);
-      const cfg = { user, key, from: Deno.env.get("FROM_EMAIL") ?? DEFAULT_FROM };
+      if (dry || force) return (await forBuilding(buildings[0])) as Response;
 
-      const results: Record<string, unknown>[] = [];
-      let ok = 0;
-      async function deliver(m: Message) {
-        const r = await sendMail(m, cfg);
-        results.push({ to: m.to, subject: m.subject, ok: r.ok, response: r.response });
-        if (!r.ok) return false;
-        ok++;
-        if (m.log?.length) {
-          await supabase.from("notifications_sent").upsert(
-            m.log.map((l) => ({ ...l, recipient: m.to.toLowerCase(), sent_on: today })),
-            { onConflict: "kind,ref_id,recipient,sent_on", ignoreDuplicates: true },
-          );
-        }
-        return true;
-      }
-
-      // ---------- monthly summary ----------
-      const summaryDue = force || (settings.reminders_enabled && local.hour === SUMMARY_HOUR &&
-        isSendDay(settings, now) && !alreadySentToday(settings, today));
-      if (summaryDue) {
-        const messages = buildMessages(summaryTasks, settings, digestOpts);
-        let any = false;
-        for (const m of messages) any = (await deliver(m)) || any;
-        if (any) {
-          await supabase.from("reminder_settings")
-            .update({ last_sent_at: new Date().toISOString() }).eq("id", 1);
-        }
-        if (force) {
-          return json({ test: true, sent: ok, results, skipped: messages.length ? undefined : "No recipient is set on the Notifications tab." });
+      // One building's trouble must not stop the next one's emails.
+      const runs: Record<string, unknown>[] = [];
+      for (const b of buildings) {
+        try {
+          const r = await forBuilding(b);
+          runs.push(r instanceof Response ? { building: b.name, error: (await r.json()).error } : r);
+        } catch (e) {
+          runs.push({ building: b.name, error: String((e as Error)?.message ?? e) });
         }
       }
-
-      // Notices and schedule reminders already sent today.
-      const { data: logged } = await supabase.from("notifications_sent")
-        .select("kind,ref_id,recipient").eq("sent_on", today);
-      const sent = new Set((logged ?? []).map((l: { kind: string; ref_id: string; recipient: string }) =>
-        `${l.kind}:${l.ref_id}:${l.recipient}`));
-
-      // ---------- due notices ----------
-      if (settings.due_notices_enabled && local.hour === NOTICE_HOUR) {
-        const messages = buildDueNotices(tasks, today, {
-          appUrl,
-          skip: (id, email) => sent.has(`due:${id}:${email.toLowerCase()}`),
-        });
-        for (const m of messages) await deliver(m);
-      }
-
-      // ---------- schedule reminders ----------
-      if (settings.schedule_reminders_enabled) {
-        const items = scheduleItems(schedules, today, local.weekday, local.hour)
-          .filter((it) => !sent.has(`schedule:${it.person.id}:${(it.person.member?.email || "").trim().toLowerCase()}`));
-        for (const it of items) await deliver(buildScheduleReminder(it, today, { appUrl }));
-      }
-
-      return json({ hour: local.hour, day: today, sent: ok, results });
+      return json({ hour: local.hour, day: today, sent: runs.reduce((n, r) => n + (Number(r.sent) || 0), 0), buildings: runs });
     } catch (e) {
       return json({ error: String(e) }, 500);
     }

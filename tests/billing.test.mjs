@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import crypto from "node:crypto";
 import * as B from "../supabase/functions/billing/index.ts";
-import { fakeDb, fakeStripe, fakeMail, seed, ny } from "./fakes.mjs";
+import { fakeDb, fakeStripe, fakeMail, seed, ny, BUILDING } from "./fakes.mjs";
 
 function world(at) {
   const s = seed();
@@ -11,7 +11,7 @@ function world(at) {
   const mail = fakeMail();
   const clock = { at };
   const deps = { db, stripe, mail, appUrl: "https://site.test", now: () => clock.at };
-  return { ...s, db, stripe, mail, clock, deps, b: B.createBilling(deps) };
+  return { ...s, db, stripe, mail, clock, deps, b: B.createBilling(deps, BUILDING) };
 }
 const stripeFee = (total) => Math.round(total * 0.029) + 30;
 
@@ -513,7 +513,7 @@ test("the handler checks who is asking", async () => {
   addInvoice(w, "i1", "u3", 49195);
   const handle = B.createHandler(w.deps, { webhookSecret: "whsec_t", isService: async (req) => req.headers.get("authorization") === "Bearer service" });
   const call = async (route, { method = "POST", email, auth = "Bearer service", body, headers = {} } = {}) => {
-    const h = { ...headers }; if (auth) h.authorization = auth; if (email) h["x-372-email"] = email;
+    const h = { ...headers }; if (auth) h.authorization = auth; if (email) { h["x-smb-email"] = email; h["x-smb-building"] = "00000000-0000-4000-8000-0000000000b1"; }
     const r = await handle(new Request("https://x.supabase.co/functions/v1/billing/" + route, { method, headers: h, body: body === undefined ? undefined : typeof body === "string" ? body : JSON.stringify(body) }));
     return [r.status, await r.json()];
   };
@@ -552,7 +552,7 @@ test("an owner changes their own name and phone, never their email or anyone els
   const handle = B.createHandler(w.deps, { webhookSecret: "whsec_t", isService: async () => true });
   const call = async (route, email, body) => {
     const r = await handle(new Request("https://x.supabase.co/functions/v1/billing/" + route, { method: body ? "POST" : "GET",
-      headers: { authorization: "Bearer service", "x-372-email": email }, body: body && JSON.stringify(body) }));
+      headers: { authorization: "Bearer service", "x-smb-email": email, "x-smb-building": "00000000-0000-4000-8000-0000000000b1" }, body: body && JSON.stringify(body) }));
     return [r.status, await r.json()];
   };
   const [st, r] = await call("profile", "ali@example.com", { name: "  Ali   B. Bahrampour ", phone: " 718 555 0101 ", email: "new@example.com", id: "m1" });
@@ -599,4 +599,84 @@ test("no call sends payment_method_types, which Stripe's current API refuses", a
     assert.equal(c.params.payment_method_types, undefined, c.path);
     assert.ok(Array.isArray(c.params.allowed_payment_method_types), c.path);
   }
+});
+
+// ---------- more than one building ----------
+const B2 = { id: "00000000-0000-4000-8000-0000000000b2", name: "Second House", billing: true, paused: false, created_at: "2026-06-01" };
+function secondBuilding(w) {
+  w.tables.buildings.push({ ...B2 });
+  w.tables.billing_settings.push({ id: 2, building_id: B2.id, enabled: true, cards_enabled: true, card_percent: "2.900", card_fixed_cents: 30,
+    manager_task_id: null, manager_member_id: null });
+  w.tables.billing_units.push({ id: "x1", building_id: B2.id, name: "Pat Doe", apartment: "1", position: 0,
+    stripe_customer_id: null, autopay: false, pm_id: null, pm_label: null, pm_mandate: null });
+  w.tables.board_members.push({ id: "x9", building_id: B2.id, name: "Pat Doe", email: "pat@example.com", on_board: true, billing_unit_id: "x1" });
+  w.tables.billing_invoices.push({ id: "ix", building_id: B2.id, number: 5001, unit_id: "x1", plan_id: null, period: null,
+    description: "Second House dues", amount_cents: 10000, issued_on: "2027-01-01", due_date: "2027-01-10", status: "open",
+    paid_on: null, emailed_at: null, autopay_tried_on: null, reminded_on: null });
+  return B.createBilling(w.deps, B2);
+}
+
+test("one building's billing never reads or changes another's", async () => {
+  const w = world(ny("2027-01-05", 10));
+  const b2 = secondBuilding(w);
+  addInvoice(w, "i1", "u3", 49195);
+
+  // The first building's run emails its own invoice and leaves the other alone.
+  await w.b.run();
+  assert.ok(w.mail.sent.length > 0);
+  assert.ok(w.mail.sent.every((m) => m.fromName === "372 12th" && !/Second House/.test(m.html)));
+  assert.equal(w.tables.billing_invoices.find((i) => i.id === "ix").emailed_at, null);
+  assert.ok(w.tables.billing_invoices.filter((i) => i.id !== "ix").every((i) => (i.building_id ?? BUILDING.id) === BUILDING.id));
+
+  // The second building's run sees only its own.
+  w.mail.sent.length = 0;
+  await b2.run();
+  assert.deepEqual(w.mail.sent.map((m) => [m.to, m.fromName]), [["pat@example.com", "Second House"]]);
+  assert.match(w.mail.sent[0].html, /Second House/);
+  assert.doesNotMatch(w.mail.sent[0].html, /372 12th/);
+
+  // A person is who they are in one building only.
+  const pat = await b2.whoFor("pat@example.com", false);
+  assert.deepEqual([pat.board, pat.unitId], [true, "x1"]);
+  const patInFirst = await w.b.whoFor("pat@example.com", false);
+  assert.deepEqual([patInFirst.board, patInFirst.unitId], [false, null]);
+  const ali = await w.b.whoFor("ali@example.com", false);
+  const aliSees = (await w.b.me(ali)).invoices.map((i) => i.id);
+  assert.ok(aliSees.includes("i1") && !aliSees.includes("ix"));
+  assert.deepEqual((await b2.me(pat)).invoices.map((i) => i.id), ["ix"]);
+
+  // Naming another building's invoice or apartment finds nothing.
+  await assert.rejects(w.b.sendInvoice(await w.b.whoFor("evan@example.com", false), { invoice: "ix" }), /No such invoice/);
+  await assert.rejects(w.b.pay(ali, { invoices: ["ix"], method: "card" }));
+  // An apartment tied across buildings is not this building's apartment.
+  w.tables.board_members.push({ id: "m7", name: "Mallory", email: "mal@example.com", on_board: false, billing_unit_id: "x1" });
+  assert.deepEqual((await b2.me(pat)).unit.owners.map((o) => o.id), ["x9"]);
+});
+
+test("the handler works for the building the proxy names, and the hourly run for each", async () => {
+  const w = world(ny("2027-01-05", 10));
+  secondBuilding(w);
+  w.tables.buildings.push({ id: "00000000-0000-4000-8000-0000000000b3", name: "No Billing House", billing: false, paused: false, created_at: "2026-07-01" });
+  const handle = B.createHandler(w.deps, { webhookSecret: "whsec_t", isService: async () => true });
+  const call = async (route, email, building, method = "GET") => {
+    const headers = { authorization: "Bearer service", "x-smb-email": email };
+    if (building) headers["x-smb-building"] = building;
+    const r = await handle(new Request("https://x.supabase.co/functions/v1/billing/" + route, { method, headers }));
+    return [r.status, await r.json()];
+  };
+  assert.equal((await call("me", "pat@example.com", null))[0], 400);
+  assert.equal((await call("me", "pat@example.com", "not-a-building"))[0], 400);
+  assert.equal((await call("me", "pat@example.com", "00000000-0000-4000-8000-0000000000b9"))[0], 400);
+  assert.deepEqual(await call("me", "pat@example.com", "00000000-0000-4000-8000-0000000000b3"),
+    [403, { error: "Billing is not switched on for No Billing House." }]);
+  assert.equal((await call("me", "pat@example.com", BUILDING.id))[0], 403, "not in the first building");
+  const [st, me] = await call("me", "pat@example.com", B2.id);
+  assert.deepEqual([st, me.invoices.map((i) => i.id)], [200, ["ix"]]);
+
+  const [rs, run] = await call("run", "", null, "POST");
+  assert.equal(rs, 200);
+  assert.deepEqual(run.buildings.map((b) => b.building), ["372 12th", "Second House"]);
+  // A paused building is skipped.
+  w.tables.buildings[1].paused = true;
+  assert.deepEqual((await call("run", "", null, "POST"))[1].buildings.map((b) => b.building), ["372 12th"]);
 });

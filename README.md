@@ -1,24 +1,31 @@
-# 372 12th
+# Self-Managed Building
 
-A free, self hosted tracker for the 372 12th board. It shows what is
-upcoming, what is overdue, who is responsible, what things cost, who the
-building's vendors are, and where the city portals and account details live.
-Recurring duties roll forward to their next occurrence when you mark them
-done. Emails go out for the monthly summary, for responsibilities coming due,
-and for whoever is on a schedule such as the trash.
+A site for condo and co-op boards that manage their own building. It shows
+what is upcoming, what is overdue, who is responsible, what things cost, who
+the building's vendors are, and where the city portals and account details
+live. Recurring duties roll forward to their next occurrence when you mark
+them done. Emails go out for the monthly summary, for responsibilities
+coming due, and for whoever is on a schedule such as the trash.
+
+It holds more than one building. Each building's records are kept apart by
+the database itself, people sign in with a code sent to their email, and a
+superadmin approves new buildings from a waitlist. 372 12th is the first
+building.
 
 It also bills the owners. Common charges and other invoices are made on a
 schedule, emailed, and paid by bank or card through Stripe, with autopay.
-Each owner signs in and sees only their own apartment.
+Each owner signs in and sees only their own apartment. Billing is switched
+on per building, and for now every building's payments go through the one
+Stripe account the billing function is set up with.
 
 Everything but Stripe's per payment fee runs on free tiers:
 
 * **Cloudflare Pages** hosts the site. It is static HTML, CSS and JavaScript
-  with no build step, plus two small Pages Functions.
-* **Cloudflare Access** puts a real login in front of the site.
-* **Supabase** provides the Postgres database, plus the Edge Function and
-  cron schedule behind the emails.
-* **CloudMailin** delivers the emails, from `372 Board <372board@forourschool.org>`.
+  with no build step, plus a few small Pages Functions.
+* **Supabase** provides the Postgres database, the login (Supabase Auth),
+  and the Edge Functions and cron schedule behind the emails and billing.
+* **CloudMailin** delivers the emails. Each one shows its building's name
+  as the sender.
 * **Stripe** collects the owners' payments. It has no monthly fee. See
   Costs and limits for what each payment costs.
 
@@ -27,27 +34,43 @@ Everything but Stripe's per payment fee runs on free tiers:
 | File | Purpose |
 | --- | --- |
 | `index.html`, `style.css`, `app.js` | The whole web app. No build step. |
-| `config.js` | Supabase address and key, building name, proxy switch. |
-| `logo.svg`, `favicon.svg`, `favicon.png`, `apple-touch-icon.png` | The logo and its browser tab versions. |
-| `functions/api/sb/[[path]].js` | Pages Function. The site's way into Supabase once logins are on. It checks the Access login and adds the service key. |
+| `config.js` | Supabase address and key. Empty means demo mode. |
+| `logo.svg`, `favicon.svg`, `favicon.png`, `apple-touch-icon.png` | The mark and its browser tab versions. |
+| `home-dashboard.png` | The picture on the homepage. `tests/home-picture.mjs` makes it. |
+| `functions/api/sb/[[path]].js` | Pages Function. The site's only way into Supabase. It checks the login and signs a token naming one building. |
+| `functions/auth/[[route]].js` | Pages Function. Signing in and out, who is signed in, and the waitlist form. |
+| `functions/api/admin/[[route]].js` | Pages Function behind the Admin page, for superadmins only. |
+| `functions/api/invite.js` | Pages Function behind the Invite button on People. Adds the person and emails them. |
+| `functions/_auth.js` | Who is asking: the Supabase Auth session in HttpOnly cookies, and the building token. |
+| `functions/_role.js` | What a signed in person is in a building: on the board, holding banking, or an owner. |
+| `functions/_secrets.js` | Encrypts account passwords before they are stored, and decrypts them for the building's own board. |
+| `functions/_access.js` | Accepts a Cloudflare Access login during the change to the site's own login. |
+| `terms.html`, `privacy.html` | The Terms of Service and the Privacy Policy, at `/terms` and `/privacy`. |
 | `functions/mute.js` | Pages Function. The "stop these reminders" page that every notice links to. |
-| `mute/logo.png` | Copy of `apple-touch-icon.png` under the public `/mute` path, used as the logo in emails. |
-| `functions/_access.js` | Checks the Cloudflare Access login for the proxy. |
-| `functions/_role.js` | Works out whether a signed in person is on the board, holds banking, or is an owner. |
+| `mute/logo.png` | Copy of `apple-touch-icon.png`, used as the logo in emails. |
 | `supabase/config.toml` | Supabase CLI project config. |
-| `supabase/migrations/*.sql` | Schema and data, applied with `supabase db push`. |
-| `supabase/functions/send-reminders/index.ts` | Edge Function that sends the board's emails. |
+| `supabase/migrations/*.sql` | Schema and data, applied with `supabase db push --remote`. |
+| `supabase/templates/sign-in-email.html` | The sign-in email, pasted into Supabase by hand. |
+| `supabase/functions/send-reminders/index.ts` | Edge Function that sends each building's emails, and the site's own few. |
 | `supabase/functions/billing/index.ts` | Edge Function behind billing: invoices, Stripe, autopay and the billing emails. |
 | `supabase/reminders-cron.sql` | One time script that schedules the hourly email run and the hourly billing run. Not a migration, because it contains the project ref and key. |
-| `tests/*.test.mjs` | Tests for the billing function and the proxy. Run with `node --experimental-strip-types --test tests/*.test.mjs`. |
-| `supabase/lockdown.sql` | One time script that closes the database to the anon key once logins are on. Not a migration, so a push cannot run it early. |
+| `tests/*.test.mjs` | Tests for the billing function, the proxy, the login and the admin API. Run with `node --experimental-strip-types --test tests/*.test.mjs`. |
 
 Until `config.js` is filled in the app runs in demo mode with obviously fake
 sample data and nothing is saved.
 
 ## What it does
 
-* **Dashboard.** Overdue, due in the next 30 days, coming up later,
+* **Search.** One box in the top bar finds anything in the building:
+  responsibilities, vendors and their contacts, accounts, people, roles,
+  fixtures, schedules, apartments, recurring charges and invoices.
+  Passwords are never searched. Press `/` to jump to it.
+* **Menu.** Down the left: Home, Responsibilities, Schedules and Billing,
+  then People, Vendors, Accounts and Fixtures under Directory, then
+  Notifications under Settings. A resident or an owner sees the same menu
+  without Accounts, and Billing only with an apartment of their own. On a narrow screen it opens from the menu
+  button.
+* **Home.** Overdue, due in the next 30 days, coming up later,
   recently completed, and anything with no date set. Five counters
   across the top, including the expected annual cost: each repeating item
   counted as often as it comes round in a year, plus one time items that are
@@ -114,8 +137,8 @@ sample data and nothing is saved.
 * **Account menu.** The picture at the right of the top bar, from Gravatar
   or else the person's initials. A board member who owns an apartment
   switches there between Board member and Apartment owner, and the second
-  is exactly what an owner who is not on the board sees. Sign out is under
-  it.
+  is exactly what an owner who is not on the board sees. Someone in more
+  than one building picks the building there. Sign out is under it.
 * **People.** Roles, board members, residents and non-resident owners. A responsibility is assigned to a
   role such as Treasurer, and a role is held by a member, so a change of
   board only means changing who holds each role. Residents are people in the
@@ -202,13 +225,13 @@ The interface is built to be easy to read and easy to hit:
 * Base text is 16px and no interface text falls below 14px.
 * Every text and background pairing meets WCAG AA contrast, including the
   colored status labels.
-* Hovering a tab or a sortable heading turns it a clear blue with dark
-  blue text, so the pointer's target is obvious.
+* Hovering a sortable heading turns it a clear blue with dark blue text,
+  and the open page in the menu is marked by a bar as well as by color.
 * Buttons, inputs and links are at least 44px tall, apart from the small
   Done button in the responsibilities table.
-* Status is always written in words, never signalled by color alone. The
-  section colors on each tab are decoration on top of labels that already
-  say the same thing.
+* Status is always written in words, never signalled by color alone.
+  Color is used sparingly and only where it means something: red for
+  overdue, amber for due soon, green for done or on.
 * There is a skip link, visible focus rings, labels on every field, and
   Escape closes any dialog. The password eye button says whether the
   password is shown.
@@ -226,8 +249,12 @@ The interface is built to be easy to read and easy to hit:
    ```sh
    supabase login
    supabase link --project-ref YOUR_PROJECT_REF
-   supabase db push
+   supabase db push --remote
    ```
+
+   The CLI points at the local stack unless told otherwise, so every
+   command here that changes the live project names it: `--remote` for
+   the database, `--project-ref` for the Edge Functions.
 
 3. Open Project Settings, then API Keys, and copy the Project URL and the
    anon public key. Under Legacy API keys, note where the service_role key
@@ -253,13 +280,14 @@ Edit `config.js`:
 window.CONDOBOARD_CONFIG = {
   SUPABASE_URL: "https://YOUR_PROJECT_REF.supabase.co",
   SUPABASE_ANON_KEY: "the long anon public key",
-  BUILDING_NAME: "372 12th",
-  USE_PROXY: false,
 };
 ```
 
-Open `index.html` locally. The demo banner should be gone and the building's
-real records should appear.
+With both filled in the site leaves demo mode. It never talks to Supabase
+directly: every request goes through `/api/sb`, so the site only works where
+the Pages Functions run, not from a copy opened locally. The key opens
+nothing by itself. `BUILDING_NAME` and `USE_PROXY`, from before buildings,
+are ignored.
 
 ### 3. Deploy to Cloudflare Pages
 
@@ -273,76 +301,127 @@ real records should appear.
 
 ### 4. Logins
 
-Cloudflare Access puts a login in front of the site. Each person signs in
-with a one time code sent to their email. On its own that is not enough,
-because the Supabase address and anon key would still open the database from
-anywhere. So the site talks to Supabase through `/api/sb`, a Pages Function
-that checks the Access login and then uses the service key, and
-`lockdown.sql` closes the database to the anon key. Do these in order, since
-running the lockdown first would break the live site.
+People sign in with a code emailed to them. Supabase Auth, the open source
+login that comes with the Supabase project, makes the code, checks it and
+keeps the session. The site's Pages Functions decide who may be sent a code
+and keep the session in HttpOnly cookies, which page scripts cannot read.
 
-A `pages.dev` address is not a domain in the account, so the Access
-application form cannot pick it. The applications are made from the Pages
-project instead, which is Cloudflare's documented route.
+A Supabase login alone opens nothing. For each request the proxy works out
+the person's building and signs a two minute token naming it. Row level
+security in the database lets that token see and change only that
+building's rows, so a mistake in the site's own queries cannot reach
+another building. The anon key in `config.js` opens nothing at all.
 
-1. In Workers and Pages, open the project, then Settings, and enable the
-   access policy. Choose Manage, open the new application, and choose
-   Configure. Under Public hostname, delete the `*` in Subdomain, name it
-   `372 12th`, and save. Replace its policy with an Allow policy that
-   includes the board's email addresses. Copy its Application Audience
-   (AUD) tag.
-2. Enable the access policy again. Configure the new application the same
-   way, but set Path to `mute`, name it `372 12th public`, and give it a
-   Bypass policy that includes Everyone. Residents have no login, so the
-   mute page must stay open, and mail clients load the logo in every email
-   from `/mute/logo.png` under the same path.
-3. Enable the access policy a third time and leave that application as it
-   is. It covers preview deployments. Note the team domain under Zero Trust,
-   Settings, such as `yourteam.cloudflareaccess.com`.
-4. In the Pages project, under Settings, then Variables and Secrets, add
-   these for Production, as secrets:
+1. In Supabase, under Project Settings, JWT Keys, copy the Legacy JWT
+   Secret. In the Pages project, under Settings, Variables and Secrets, add
+   these for Production, as secrets, then redeploy:
 
    | Name | Value |
    | --- | --- |
    | `SUPABASE_URL` | `https://YOUR_PROJECT_REF.supabase.co` |
-   | `SUPABASE_SERVICE_ROLE_KEY` | the legacy service_role key |
-   | `ACCESS_TEAM_DOMAIN` | the team domain from step 3, or just the team name |
-   | `ACCESS_AUD` | the AUD tag from step 1 |
-   | `ADMIN_EMAILS` | optional. Your own email, so a mismatch described below cannot lock you out |
+   | `SUPABASE_SERVICE_ROLE_KEY` | the service_role key |
+   | `SUPABASE_JWT_SECRET` | the JWT secret. It signs the building token |
+   | `SUPERADMIN_EMAILS` | the platform admin's email, `evan@selfmanagedbuilding.com`. Comma separated for more than one |
+   | `SECRETS_KEY` | the output of `openssl rand -base64 32`. It encrypts stored account passwords. Keep a copy somewhere safe, because losing it loses every stored password |
 
-5. Set `USE_PROXY: true` in `config.js` and push. Sign in, check that
-   everything loads, and open an account. The password field should be
-   there.
-6. Run `supabase/lockdown.sql` in the Supabase SQL Editor. The anon key now
-   opens nothing. The end of that file shows how to undo it.
+   The platform admin signs in like anyone else, with a code sent to that
+   address, so the address has to receive mail first.
 
-**Sign out**, in the account menu at the right of the top bar or at the
-bottom of the slide out menu, ends the Access session.
+2. In Supabase, under Authentication:
+   * **Sign In / Providers.** Turn off "Allow new users to sign up". The
+     site adds a person to Supabase Auth itself the first time they ask for
+     a code, and only when their email is on a building.
+   * **Emails, SMTP Settings.** Turn on custom SMTP and enter the
+     CloudMailin SMTP host, port, username and password, with the sender
+     address the other emails use. Without this, Supabase only emails the
+     project's own team.
+   * **Emails, Templates, Magic Link.** Set the subject to "Your sign-in
+     code" and paste in `supabase/templates/sign-in-email.html`.
+   * **URL Configuration.** Set the Site URL to the site's address.
+   * **Sign In / Providers, Email.** Set the email OTP expiration to 600
+     seconds and the email OTP length to 8.
+3. Apply the migrations with `supabase db push --remote` and push the code.
+4. Open the site, press Sign in, and enter your email.
 
-Access says who someone is. What they may do comes from their email on the
-People tab:
+Who may sign in, and what they reach, comes from the People tab of each
+building:
 
 | Who | How the site knows | What they reach |
 | --- | --- | --- |
-| Board member | on the People tab with On the board ticked | everything, but billing is read only |
+| Board member | on the building's People tab with On the board ticked | everything in that building, but billing is read only |
 | Banking holder | the board member who holds the role of the responsibility chosen on the Billing tab | the same, and may change billing |
-| Owner | not on the board, and ticked on an apartment on the Billing tab | that apartment's billing and nothing else |
-| Anyone else | | nothing, even with an Access login |
+| Resident | on the People tab with an email, and not on the board | Home, Responsibilities, Schedules, People, Vendors and Fixtures, read only |
+| Owner | the same, and tied to an apartment on the Billing tab | what a resident reads, and that apartment's billing, which they can pay |
+| Superadmin | in `SUPERADMIN_EMAILS` | the Admin page and any building, as a board member |
+| Anyone else | | nothing. No code is sent |
 
-The email someone signs in with must match their email on the People tab.
-`ADMIN_EMAILS` always count as on the board, so you can fix a mismatch from
-inside the site. They can change billing only while nobody holds the
-banking responsibility.
+A resident or an owner never sees the Accounts page, its passwords, the
+board's billing pages or another apartment's billing. They change three
+things: their own name, phone and email under Your account, and the done
+state of a responsibility they hold. A role can be held by anyone on
+People, so a responsibility reaches a resident by giving them its role.
+With a responsibility or a place on a schedule they also see
+Notifications, which lists what they are emailed.
 
-If the site cannot load and the error starts "Sign in through Cloudflare
-Access", the rest of the message names the check that failed. A wrong
-audience means `ACCESS_AUD` is not the tag of the `372 12th` application. A
-wrong issuer means `ACCESS_TEAM_DOMAIN` is not the team domain of the
-account that hosts the site. Fix the value with `wrangler pages secret put`
-and redeploy.
+**Your account**, in the account menu, is where anyone changes their own
+name, phone and email. There are no passwords. A new email is proved with
+a code sent to it, then the person is moved to it in every building they
+are in, and the old address is told.
 
-The proxy refuses any request without a valid Access login, including
-requests to preview deployments, so a preview address shows no data.
+**Inviting people.** Invite, on the People tab, takes a name, an email and
+what the person is, adds them and emails them at once. A board member and
+the platform admin viewing the building can both use it.
+
+| Invite as | What it adds | What the email says |
+| --- | --- | --- |
+| Board member | a person with On the board ticked | to sign in, with a link |
+| Owner | a person tied to the apartment chosen, where the building bills its owners, and otherwise a person marked as an owner | the same |
+| Resident | a person who lives in the building | the same |
+
+A person shows as Invited on People until the first time they sign in.
+Their dialog has Send invitation, or Send again, until then. An email
+already on the building's People tab is refused, and a building can send
+fifty invitations a day. Add board member and Add resident or owner still
+add a person without emailing them.
+
+Someone in two buildings picks the building in the account menu. The Sign
+in page gives the same answer for every email, so it never says which
+emails exist.
+
+**Coming from Cloudflare Access.** While `ACCESS_TEAM_DOMAIN` and
+`ACCESS_AUD` are still set on the Pages project, an Access login counts
+too, so nobody is locked out during the change. Once you have signed in
+with a code, delete the Access applications for the site in Zero Trust,
+remove those two variables, and redeploy.
+
+### 4b. Buildings and the waitlist
+
+The homepage has a Request access form. A request does nothing until a
+superadmin decides it on the Admin page, `/admin`, which only emails in
+`SUPERADMIN_EMAILS` can open:
+
+* **Waitlist** lists everyone who has asked to join, those waiting first,
+  with what was decided for the rest. **Approve** creates the building with
+  the person who asked as its first board member, and emails them. They
+  sign in and invite the rest of the board, the owners and the residents
+  from the People tab.
+* **Add building** does the same without a request.
+* **View as admin** opens a building as its board sees it:
+  responsibilities, accounts, notification settings, all of it, except
+  stored account passwords, which stay hidden from the platform admin.
+  Invite on its People tab works from there too, and the email is then
+  signed by Self-Managed Building.
+* **Payments** totals the money that has gone through the site and breaks
+  it down by building, by apartment, and payment by payment, with filters
+  for building, apartment and year. A building's row opens its apartments
+  and an apartment's row its payments. Processed is what Stripe collected
+  by bank or card. A payment a board recorded itself is counted apart.
+* **Billing on** lets a building use billing. Until each building has its
+  own Stripe connection, its payments go to the Stripe account the billing
+  function is set up with, so turn it on only for a building that account
+  belongs to.
+* **Pause** closes a building to its people and stops its emails. Nothing
+  is deleted.
 
 ### 5. Emails
 
@@ -356,10 +435,10 @@ requests to preview deployments, so a preview address shows no data.
    supabase secrets set \
      CLOUDMAILIN_USERNAME=xxx \
      CLOUDMAILIN_API_KEY=xxx \
-     FROM_EMAIL="372 Board <372board@forourschool.org>" \
+     FROM_EMAIL=372board@forourschool.org \
      APP_URL=https://37212th.pages.dev
    supabase secrets unset RESEND_API_KEY
-   supabase functions deploy send-reminders
+   supabase functions deploy send-reminders --project-ref YOUR_PROJECT_REF
    ```
 
 4. Run `supabase/reminders-cron.sql` in the SQL Editor. It replaces the old
@@ -369,9 +448,8 @@ requests to preview deployments, so a preview address shows no data.
    on the responsibilities that should send them, and check the people on
    each schedule row.
 
-Previews and **Send it now** need the service key once `lockdown.sql` has
-run, so they work through the proxy and not from a copy of the site opened
-locally.
+Previews and **Send it now** need the service key, which only the proxy
+has, and are for the building that is open.
 
 Changing the function means redeploying it. Before the proxy is on, the site
 calls the function directly from the browser, so a build without the CORS
@@ -381,15 +459,14 @@ headers fails with "Failed to fetch" even though the function is live.
 
 Do this in Stripe's test mode first, then go live.
 
-1. Before pushing the code, do two things, because the new proxy refuses
-   anyone whose sign in email is not on the People tab. Add your own email
-   as `ADMIN_EMAILS` on the Pages project, and check that each board
-   member's email on the People tab is the one they sign in with.
-2. Apply the migration with `supabase db push`, then push the code. The
+1. Before pushing the code, check that each board member's email on the
+   People tab is the one they sign in with, because the proxy refuses
+   anyone whose email is not there. A superadmin is never refused.
+2. Apply the migration with `supabase db push --remote`, then push the code. The
    migration adds the six apartments and the monthly common charges, first
    due January 10, 2027, with a 2.2% increase on February 1 each year. If
-   the GitHub integration from step 1b applies migrations, the site refuses
-   everyone but `ADMIN_EMAILS` for the minute between the two.
+   the GitHub integration from step 1b applies migrations, the site may
+   refuse people for the minute between the two.
 3. On the Billing tab, under Settings, choose the responsibility whose
    holder manages billing, and save.
 4. Add any owner who is not there yet on the People tab, with Add
@@ -397,8 +474,8 @@ Do this in Stripe's test mode first, then go live.
    elsewhere. Then, on the Billing tab under Apartments, open each
    apartment and add its owners on its Members tab. Only owners with an
    email can sign in.
-5. In Cloudflare Access, add those owners' emails to the `372 12th`
-   application's policy.
+5. Nothing more is needed for an owner to sign in. An email tied to an
+   apartment can ask for a code.
 6. In Stripe, switch to test mode. Under Settings, Payments, Payment
    methods, turn on ACH Direct Debit. Cards are already on. Each payment
    only narrows that list, so a method switched off there is not offered.
@@ -410,7 +487,7 @@ Do this in Stripe's test mode first, then go live.
 
    ```sh
    supabase secrets set STRIPE_SECRET_KEY=sk_test_xxx
-   supabase functions deploy billing --no-verify-jwt
+   supabase functions deploy billing --no-verify-jwt --project-ref YOUR_PROJECT_REF
    ```
 
 8. Under Developers, Webhooks, add an endpoint at
@@ -449,8 +526,8 @@ Do this in Stripe's test mode first, then go live.
 To go live:
 
 1. Make sure the latest code is pushed and both functions are deployed:
-   `supabase functions deploy billing --no-verify-jwt` and
-   `supabase functions deploy send-reminders`.
+   `supabase functions deploy billing --no-verify-jwt --project-ref YOUR_PROJECT_REF` and
+   `supabase functions deploy send-reminders --project-ref YOUR_PROJECT_REF`.
 2. In Stripe, finish activating the account: the business details, the
    building's bank account for payouts, and the statement descriptor owners
    will see on their bank statements, such as `372 12TH CONDO`.
@@ -470,8 +547,7 @@ To go live:
    live secret key and the live signing secret with the two
    `supabase secrets set` commands above.
 5. Check every apartment: its owners listed on its Members tab, each
-   with an email on the People tab, and each email on the Cloudflare Access
-   policy.
+   with an email on the People tab.
 6. Under Recurring charges, open Common charges, check the amounts and the
    next due date, and press Resume.
 7. Under Settings, set Billing to On, before the first invoice is due to go
@@ -511,13 +587,67 @@ How billing behaves:
 * **Refunds and disputes.** Refund in Stripe. The invoice opens again here.
   A bank dispute does the same and cannot be contested.
 
+## Testing on your own computer
+
+The Supabase CLI runs the whole backend on your computer in Docker: the
+database with every migration applied, the login, the two Edge Functions,
+and an inbox that catches every email the login sends. `wrangler pages dev`
+runs the site and its Pages Functions against it. Nothing here touches the
+live project. You need Docker Desktop, the Supabase CLI and Node.
+
+1. Start the backend. The first run downloads the images.
+
+   ```sh
+   cd ~/Projects/condoboard && supabase start
+   ```
+
+2. Write the site's local settings to `.dev.vars`, which git ignores. The
+   key and secret are the local stack's own.
+
+   ```sh
+   eval "$(supabase status -o env)" && printf 'SUPABASE_URL=%s\nSUPABASE_SERVICE_ROLE_KEY=%s\nSUPABASE_JWT_SECRET=%s\nSUPERADMIN_EMAILS=evan@selfmanagedbuilding.com\nSECRETS_KEY=%s\n' "$API_URL" "$SERVICE_ROLE_KEY" "$JWT_SECRET" "$(openssl rand -base64 32)" > .dev.vars && grep -c '=.' .dev.vars
+   ```
+
+   The count should be 5.
+
+3. Write the Edge Functions' settings to `supabase/functions/.env`, which
+   git ignores too. Add CloudMailin's username and key to it to send
+   invitations and reminders, and a Stripe test key (`sk_test_`) to try
+   billing.
+
+   ```sh
+   printf 'APP_URL=http://localhost:8788\n' > supabase/functions/.env
+   ```
+
+4. In a second terminal, serve the Edge Functions:
+
+   ```sh
+   cd ~/Projects/condoboard && supabase functions serve --env-file supabase/functions/.env
+   ```
+
+5. In a third, serve the site:
+
+   ```sh
+   cd ~/Projects/condoboard && npx wrangler pages dev . --port 8788 --compatibility-date 2026-12-01
+   ```
+
+6. Open http://localhost:8788 and sign in. The code arrives in the local
+   inbox at http://127.0.0.1:54324, whatever the address, so any email on
+   a building's People works, and so does the one in `SUPERADMIN_EMAILS`.
+   The database is at http://127.0.0.1:54323.
+
+`supabase db reset` starts the database again from the migrations. `supabase
+stop` stops it all and keeps the data. A picture uploaded to a fixture does
+not show locally, because the page writes its address with the live
+project's address from `config.js`.
+
 ## Changing the schema later
 
 Never edit a migration that has already been applied. Add a new one:
 
 ```sh
 supabase migration new add_meeting_notes
-supabase db push
+supabase db push --remote
 ```
 
 `supabase migration list` shows what the remote has applied. If you change a
@@ -525,35 +655,44 @@ table the app reads, update the matching field names in `app.js`.
 
 ## Security
 
-With Access, the proxy and the lockdown in place, only people on the Access
-list who are also on the People tab or tied to an apartment can reach
-anything, and only the Pages Functions and the two Edge Functions hold the
-service key. The mute page is the one public page, and it can only switch
-off the one reminder its link names. The billing function's webhook is open
-to the internet because Stripe calls it, and acts only on requests signed
-with the webhook secret.
+Only people whose email is on a building's People tab can sign in, and
+only to that building. Those who are not on its board read and do not
+write: the proxy refuses them everything but reads of the pages they see,
+and the database refuses a write from their token on its own account. The separation
+between buildings is enforced by row level security in the database, on a
+token only the proxy can sign. The Pages Functions and the two Edge
+Functions are the only holders of the service key and the JWT secret. The
+login itself is Supabase Auth, with its tokens kept in HttpOnly cookies.
 
-Before that is done, the database is open to anyone who has the site
-address, because the anon key is in `config.js`. That is why passwords live
-in `account_secrets`, a table the anon key has never been able to read, and
-why the password field only appears with the proxy on.
+Three things are open to the internet. The mute page can only switch off
+the one reminder its link names. The waitlist form saves a request and
+nothing else, limits itself to thirty a day, and creates nothing until a
+superadmin approves. The billing function's webhook acts only on requests
+signed with Stripe's webhook secret.
 
-Bank and card numbers never reach the tracker. Owners enter them on
-Stripe's own pages, and the site keeps only Stripe's ids and a label such
-as "Chase ending 6789". The billing tables have never been readable with the
-anon key.
+Account passwords are encrypted before they are stored, with a key made
+for each building from `SECRETS_KEY`, and decrypted only for that
+building's own board. The platform admin is refused them when viewing a
+building, by the proxy and again by the database. One limit is worth
+knowing: whoever holds both `SECRETS_KEY` and the database could decrypt
+them, and that is the platform's operator. Closing that would mean a
+passphrase each building keeps for itself. Bank and card numbers never
+reach the site. Owners enter them on Stripe's own pages, and the site keeps
+only Stripe's ids and a label such as "Chase checking x6789".
 
 Keep anything else genuinely sensitive, such as personnel matters or legal
-strategy, out of the tracker either way.
+strategy, out of the site either way.
 
 ## Costs and limits
 
 Cloudflare Pages allows 500 builds a month with unlimited static requests,
-and 100,000 Function requests a day. Cloudflare Access is free for up to 50
-users. Supabase gives 500 MB of database, 1 GB of file storage for fixture
+and 100,000 Function requests a day. Supabase Auth is free for far more
+people than this will see. Supabase gives 500 MB of database, 1 GB of file storage for fixture
 pictures, and 500,000 Edge Function calls a month, of which the hourly run
 uses about 720. CloudMailin's free plan covers 10,000 emails a month. All
-are far beyond what this building needs. Supabase pauses free projects after
+are far beyond what a few buildings need. With custom SMTP, Supabase Auth
+sends 30 sign-in emails an hour unless the limit is raised under
+Authentication, Rate Limits. Supabase pauses free projects after
 about a week with no activity, and the hourly cron keeps it awake.
 
 Stripe has no monthly fee. As checked on 2026-12-01, a bank payment costs

@@ -1,2 +1,8 @@
 .DS_Store
 Archive.zip
+Claude outputs/
+.dev.vars
+supabase/functions/.env
+supabase/.branches/
+.wrangler/
+supabase/.temp/cli-latest

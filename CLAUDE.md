@@ -2,13 +2,15 @@
 
 ## What this is
 
-The 372 12th condo board's responsibility tracker, which also bills the
-owners their common charges. Static site with no build step and no
-framework, two Cloudflare Pages Functions, Supabase for the database and two
-Edge Functions (the emails and billing), CloudMailin to deliver mail, and
-Stripe to collect payments. Hosted on Cloudflare Pages behind Cloudflare
-Access. Everything sits on free tiers except Stripe's fee on each payment.
-The full setup guide is in README.md.
+Self-Managed Building: a site for condo and co-op boards that manage their
+own building, which also bills owners their common charges. It holds many
+buildings, kept apart by the database. 372 12th, Evan's building, is the
+first, and the site grew out of its tracker. Static site with no build step
+and no framework, a few Cloudflare Pages Functions, Supabase for the
+database, the login (Supabase Auth) and two Edge Functions (the emails and
+billing), CloudMailin to deliver mail, and Stripe to collect payments.
+Hosted on Cloudflare Pages. Everything sits on free tiers except Stripe's
+fee on each payment. The full setup guide is in README.md.
 
 ## House style, set by Evan
 
@@ -27,6 +29,13 @@ and replies in chat:
   hints explaining a visible control, no notes justifying a design choice.
   Evan removed a batch of these on 2026-08-31. Do not reintroduce them, and
   do not add new ones when building a feature.
+* **Nothing that reads as written by AI.** Evan asked for this on
+  2026-12-08. No descriptions that are not needed, no feature blurbs, no
+  slogans, no dashes. The homepage is one line, one button and a picture of
+  the product. When in doubt, leave the words out.
+* **Plain, like Stripe's dashboard.** Also 2026-12-08. White pages, a light
+  menu down the left, one search box, quiet tables, and colour only where
+  it means something. See The frame and Colour.
 * **Accessibility is a requirement, not a polish pass.** Large touch targets,
   strong contrast, one consistent palette. See the Accessibility section of
   README.md for the specific commitments the CSS makes, and keep them true.
@@ -40,12 +49,13 @@ and replies in chat:
   data. Keep demo mode working, since it is how the app is previewed and
   tested without a database. **Never overwrite Evan's `config.js` from the
   container**, because it holds the real Supabase key. Patch it in place on
-  the device instead.
-* `USE_PROXY` in `config.js` sends every Supabase request through
-  `functions/api/sb/[[path]].js` instead of to supabase.co. `apiBase()` in
-  `app.js` picks the address, for the store, the email function and the
-  storage URL. `upload()` rewrites the returned picture address back to the
-  real Supabase address, so saved addresses do not depend on the proxy.
+  the device instead. `BUILDING_NAME` only names the demo building now, and
+  `USE_PROXY` is ignored.
+* Outside demo mode every Supabase request goes through
+  `functions/api/sb/[[path]].js`, at `apiBase()`. Nothing goes to
+  supabase.co from the browser. `upload()` rewrites the returned picture
+  address back to the real Supabase address, so saved addresses do not
+  depend on the proxy.
 * `app.js` uses a `store` abstraction with two implementations,
   `makeDemoStore` and `makeSupabaseStore`, sharing
   `load / insert / update / upsert / remove(kind, ...)` and
@@ -53,91 +63,203 @@ and replies in chat:
   roles, vendors, tasks, links, accounts, secrets. The UI holds all state in
   `S` and patches it after each successful store call. **Stores must not
   mutate `S`.** A demo store that also pushed rows caused double inserts
-  once.
+  once. **No query in the store filters by building.** Row level security
+  does that, and `building_id` fills itself in on insert.
 * `store` is created lazily through `getStore()` on first use.
-* The body starts with `is-loading`, which hides the tabs, the menu button,
-  the account menu and every view behind a Loading line. `doneLoading()`
-  removes it once `start()` has drawn the right page, so an owner never
-  sees the board's tabs, which Evan asked for. On a load error behind
-  Access with no `ME`, the body also gets `owner-mode`, since the person
-  may be an owner. Never render a role's tabs before the role is known.
-* `ME` is who is signed in, from the billing function's `/me`, fetched
-  before anything else in `start()`. An owner who is not on the board gets
-  `owner-mode`: the Billing view alone, no tabs, and no `store.load()`, which
-  the proxy would refuse anyway. See Billing.
+* The body starts with `is-loading`, which hides the menu, the account menu,
+  every view and the signed out pages behind a Loading line.
+  `doneLoading()` removes it once `start()` has drawn the right page, so an
+  owner never sees the board's menu, which Evan asked for, and nobody
+  signed out sees the app. Never render a role's pages before the role is
+  known.
+* `SESSION` is who is signed in, from `GET /auth/me`, fetched first in
+  `start()`: the email, `superadmin`, the person's `buildings`, the open
+  `building` (with `billing` and `paused`) and their `role` in it. A 401
+  shows the signed out pages through `showPublic()`. No building and no
+  role shows `#view-none` with the reason and Sign out, through
+  `showNone()`. A superadmin with no building open gets `admin-only`: the
+  Admin page alone. `buildingName()` is the name to show, and replaced
+  every hard coded "372 12th".
+* `ME` is the same person as the billing function sees them, from its
+  `/me`, fetched only when the building has billing. An owner who is not on
+  the board gets `owner-mode`: the Billing view alone, no menu, and no
+  `store.load()`, which the proxy would refuse anyway. See Billing.
+  `billingAvailable` is set in `start()` from the building, and nothing
+  calls the billing function or reads a billing table when it is false.
 
-## Logins, the proxy and the lockdown
+## Logins, buildings and the proxy
 
-Cloudflare Access is the real login. It alone does not protect the data,
-because the Supabase address and anon key would still work from anywhere.
-So:
+Evan asked on 2026-12-08 for the site to hold other buildings, for its own
+login in place of Cloudflare Access, and for an open source or free login
+that is secure. Supabase Auth is the login. The rest is this:
 
-* `functions/api/sb/[[path]].js` checks the Access token through
-  `accessUser()` in `functions/_access.js`, which verifies the RS256
-  signature against the team's certs, the audience, the issuer and the
-  expiry. It then forwards to Supabase with the service key, dropping the
-  browser's own `apikey`, `Authorization`, cookies, `cf-` and `x-372-`
-  headers. Only `/rest/v1/`, `/storage/v1/`,
-  `/functions/v1/send-reminders` and the billing function's routes for a
-  signed in person pass, and any `..` or percent encoding in the path is
-  refused, since an encoded table name would slip past the checks below. It
-  refuses everything when its environment variables are missing. Never let
-  it fall open.
-* Access says who someone is. `whoami()` in `functions/_role.js` says what
-  they are, by asking `billing_whoami()` in the database with the verified
-  email and keeping the answer for 30 seconds. A board member (on the Board
-  tab with On the board ticked) reaches everything, but a write to any
-  `/rest/v1/billing_` table needs the banking holder. An owner (not on the
-  board, tied to an apartment) reaches only the billing function. Anyone
-  else is refused, valid Access login or not. `/rest/v1/rpc/billing_` is
-  refused for everyone. `ADMIN_EMAILS` on the Pages project always count as
-  on the board, even when the lookup fails, so a mismatched email or a
-  missing migration cannot lock Evan out. They manage billing only while
-  nobody holds banking.
-* The proxy tells the billing function who is asking in `x-372-email`, and
-  `x-372-admin` for an admin email. The function trusts those only with the
-  service key, which only the proxy has.
-* `supabase/lockdown.sql` drops every "open access" policy in public and the
-  anon storage policies. It is deliberately not a migration: a push applies
-  migrations to production at once, and the site breaks if this runs before
-  the proxy is in use. README.md, "Logins", has the order.
-* New tables still get an "open access" policy in their migration, like the
-  rest, so the site keeps working before the lockdown. The lockdown removes
-  them. `account_secrets`, `notifications_sent` and every `billing_` table
-  never get one, and the undo at the end of `lockdown.sql` leaves them out.
+* **Supabase Auth proves the email.** `functions/auth/[[route]].js` calls
+  its REST API from the server: `/auth/start` sends a code, `/auth/verify`
+  checks a typed code or the emailed link's `token_hash`, `/auth/logout`
+  ends the session. The two tokens it returns live in HttpOnly cookies,
+  `smb_at` and `smb_rt`, set by `functions/_auth.js`, so page scripts never
+  hold them. `identify()` asks Supabase Auth whether the access token is
+  good, keeps the answer a minute, and swaps the refresh token for a new
+  pair when the access token has run out, once per token however many
+  requests arrive together.
+* **Only known emails get a code.** `/auth/start` asks `smb_may_sign_in()`,
+  which is true for any email on a building's People, or the email is a
+  superadmin. Then it adds the user to Supabase Auth with the
+  admin API and asks for the code with `create_user: false`. Public sign
+  ups are off in Supabase. The answer is the same for every email. A link
+  in an email is never enough: `/login?token_hash=` shows a button, because
+  mail scanners open links, and the token is taken out of the address.
+* **A Supabase login alone opens nothing.** `context()` in
+  `functions/_role.js` works out the building: the `smb_building` cookie
+  when it names one of the person's buildings from `smb_buildings_of()`,
+  else their first. A superadmin's cookie may name any building. Then
+  `whoami()` asks `smb_whoami(email, building)` what they are there, kept
+  for 30 seconds: board, manager (the banking holder), reader (on People
+  but not on the board), owner (a reader tied to an apartment), or nothing.
+* **The database enforces the building.** For `/rest/v1/` the proxy signs
+  its own two minute token with `mintToken()`: role `authenticated`, claim
+  `smb_building`, signed with `SUPABASE_JWT_SECRET`. Every table has
+  `building_id`, defaulting to `current_building()`, and one policy, "own
+  building", comparing it with that claim. So no query in the site can
+  reach another building, and a row cannot be moved to one. Never forward
+  the service key to `/rest/v1/` for a person's request, and never add a
+  policy for anon. `buildings`, `signup_requests`, `notifications_sent` and
+  `billing_events` have no policy at all.
+* **Residents and owners read.** Evan set this on 2026-12-08: a resident
+  views responsibilities, vendors, fixtures, schedules and the directory,
+  read only, an owner the same plus billing, and the board edits. He then
+  added that either may mark a responsibility done, may be given one, sees
+  notifications when they have a responsibility or are on a schedule, and
+  changes their own name and email. So for a reader the proxy passes only
+  a GET of a table in `READER_TABLES` and a PATCH of `responsibilities`,
+  and only an owner reaches the billing function. Its token carries
+  `smb_ro` and `smb_member`. Restrictive policies from the readers
+  migration then refuse every insert, update and delete with `smb_ro`,
+  hide `accounts`, `account_secrets` and the billing tables from it, hide
+  a document on an account, and let an update of `responsibilities`
+  through only for the holder of its role. The trigger
+  `responsibilities_reader_update()` keeps that update to `status`,
+  `completed_at`, `last_completed_on` and `due_date`, on an active item,
+  ending `open` or `done`. The page still works out the next date, in
+  `rollForward()`. The proxy strips `mute_token` from what a reader gets
+  and refuses a query that names it, since that secret mutes someone's
+  reminders. A new table is hidden from readers until it is added to
+  `READER_TABLES`, and needs its own "read only" policies like the rest.
+  Costs and documents show to readers, which Evan was asked about and did
+  not change.
+* **A person's own details.** `/auth/profile` saves the name and phone
+  through `smb_update_self()`, by the login's email in the open building.
+  `/auth/email` sends a Supabase Auth code to a new address that
+  `smb_email_taken()` says is free, and `/auth/email/verify` checks it the
+  way a login is checked, then calls `smb_change_email()`, which moves
+  every People row with the old address, in every building. The session
+  becomes the new address's, the old one is signed out and emailed. Evan
+  asked for "update password" too: there are none, and he has been told.
+  A superadmin's address is `SUPERADMIN_EMAILS`, so it is refused here, as
+  is an Access login.
+* **What a role may reach is still the proxy's job.** A board member reaches
+  everything in the building, but a write to a `/rest/v1/billing_` table
+  needs the manager. Billing
+  paths are refused for a building without `billing`. Every
+  `/rest/v1/rpc/` call is refused. Only `/rest/v1/`, `/storage/v1/`,
+  `/functions/v1/send-reminders` and the billing function's routes pass,
+  and any `..` or percent encoding in the path is refused. A change must
+  carry the site's own `Origin`. It refuses everything when its environment
+  variables are missing. Never let it fall open.
+* **The functions get the service key** with `x-smb-building`, `x-smb-email`
+  and `x-smb-admin`, which they trust only with that key. The service key
+  sees every building, so both functions name the building in every query.
+  See Billing and The emails.
+* **Superadmins** are the emails in `SUPERADMIN_EMAILS` on the Pages
+  project (`ADMIN_EMAILS` is read when it is unset). It is a setting and not
+  a table so no building's board can add to it. A superadmin counts as on
+  the board of whatever building they open, and manages its billing only
+  while nobody holds banking. `functions/api/admin/[[route]].js` is theirs
+  alone: `overview`, add a building, change one (name, address, billing,
+  paused), and decide a waitlist request. Nothing deletes a building.
+* **The waitlist.** `/auth/request` saves a row through
+  `smb_request_access()`, which allows one pending request per email and
+  thirty a day, and emails the superadmins. A hidden field catches scripts.
+  Evan asked for sign up by waitlist with approval. Approving calls
+  `smb_admin_decide_request()`, which makes the building and its first
+  board member, and the person is emailed.
+* **Invitations.** Evan asked on 2026-12-08 for the platform admin and a
+  building's admin to invite admins, owners and residents. A building's
+  admin is its board. `functions/api/invite.js` takes `POST /api/invite`
+  from anyone with `who.board`, which a superadmin looking in has, and
+  takes the building from the login, never from the request.
+  `smb_invite()` adds the person as `board`, `owner` (tied to `p_unit`,
+  which must be in the building and is what lets them sign in) or
+  `resident`, or finds the one named by `member_id` to email again. Where
+  the building does not bill, an owner has no apartment to be tied to and
+  is saved as an owner by `lives_here` alone. It
+  refuses an email already on that building's People, and more than
+  fifty invitations a day from one building, since every building's mail
+  leaves from one address. `letter()` writes the email, with a link to `/login` for
+  everyone. `invited_at` is stamped only after the email has left, by a PATCH
+  with the service key, so a failed email shows as not invited.
+  `signed_in_at` is the first time the person opened the building:
+  `smb_whoami()` answers `signed_in`, and `/auth/me` calls
+  `smb_mark_signed_in()` when it is false. A database from before the
+  migration says nothing, which counts as signed in, so nothing is
+  written. Any board member may invite an owner to an apartment, though
+  only the banking holder ties people on the Billing tab.
+* **The platform admin** is `evan@selfmanagedbuilding.com`, set as
+  `SUPERADMIN_EMAILS`. Evan asked on 2026-12-08 for that admin to see
+  everyone who asked to join, the money that has gone through the site
+  broken down by building, by user and by payment, and any building "as
+  its admin", but never its passwords. So a superadmin who is not on a
+  building's own board is a `guest` there: `whoami()` says so, the building
+  token carries `smb_guest`, `/auth/me` answers `secrets: false`, the proxy
+  refuses `/rest/v1/account_secrets`, and that table's policy refuses a
+  guest's token, which also covers a query that embeds it. Everything else
+  in the building is open to them, to read and to change.
+* **Coming from Cloudflare Access.** While `ACCESS_AUD` and
+  `ACCESS_TEAM_DOMAIN` are set, `identify()` also accepts an Access login
+  through `functions/_access.js`, and Sign out then goes on to
+  `/cdn-cgi/access/logout`. Once Evan has deleted the Access applications,
+  remove `_access.js`, that branch, and this paragraph.
 * There is no site password. Evan removed the client side gate on
-  2026-11-17 once Access was the login. Do not bring it back.
-* Sign out is a link to `/cdn-cgi/access/logout`, which ends the Access
-  session for the site. It sits in the account menu at the right of the
-  top bar and at the bottom of the sidebar, and only shows when `USE_PROXY`
-  is on, since that is when Access is in front of the site. Evan asked for
-  it, and on 2026-12-01 for it to move from a button into the account menu.
-  `boot()` draws the menu before anything loads, so Sign out is there when
-  a login is refused, which is when it is needed to switch logins.
-* When the proxy refuses a request it says which check failed, through
-  `checkAccess()`: no token, expired, wrong audience against `ACCESS_AUD`,
-  wrong issuer against `ACCESS_TEAM_DOMAIN`, no matching key, or a bad
-  signature. The site shows that text in its load error.
-  `ACCESS_TEAM_DOMAIN` may be the team name alone, which gets
-  `.cloudflareaccess.com` added, because that is what Evan entered first.
+  2026-11-17. Do not bring it back.
+* Sign out is a `[data-signout]` button in the account menu and at the
+  bottom of the slide out menu. `signOut()` posts to `/auth/logout`.
+* `SUPABASE_JWT_SECRET` is the project's legacy JWT secret. Supabase plans
+  to retire the legacy anon and service_role keys, and says the secret
+  itself need not change. If the project moves to signing keys, the secret
+  must stay as a key Supabase still verifies, or the building token stops
+  working. Nothing here was tried against the live project from the
+  container, which cannot reach it.
 
 ## Data model
 
 Tables: `board_members`, `board_roles`, `vendors`, `vendor_contacts`,
 `responsibilities`, `links`, `accounts`, `account_secrets`,
 `reminder_settings`, `notifications_sent`, `schedules`, `schedule_slots`,
-`schedule_slot_ranges`, `schedule_slot_people`, `fixtures`, and the seven
-`billing_` tables described under Billing. A link belongs
+`schedule_slot_ranges`, `schedule_slot_people`, `fixtures`, the seven
+`billing_` tables described under Billing, and `buildings` and
+`signup_requests`. Every table but the last two, `notifications_sent` and
+`billing_events` has `building_id`, not null, defaulting to
+`current_building()`: the token's building, or the only building for the
+service key and plain SQL while there is exactly one, else null so a
+forgotten building fails and never lands in the wrong one. A new table
+needs `building_id`, the "own building" policy and a grant to
+`authenticated`, as in `20261208120000_buildings.sql`. `reminder_settings`
+and `billing_settings` hold one row per building. They were single rows
+with id 1, which the first building keeps. Read them without an id and
+update them by the id they came with. A link belongs
 to exactly one of a responsibility, a vendor, an account, or a fixture, and
 carries a `sort_order` so the board can arrange documents by hand. Adding a
 new owner type means a column on `links`, a branch in `linksFor()`, and the
 new key in the row built by `saveLinks()`.
 
 `board_members` holds everyone. `on_board` false makes a person a resident:
-shown in the Residents group on the People tab, offered on schedule rows, but
-never in the role holder select or the Responsibilities person filter.
-`boardMembers()` and `onBoard()` are the filters. Turning someone into a
-resident vacates their roles. `lives_here` false, for someone off the
+shown in the Residents group on the People tab and offered on schedule rows.
+`boardMembers()` and `onBoard()` are the filters. A role can be held by
+anyone on People, since Evan asked on 2026-12-08 for residents and owners
+to have responsibilities, so the role dialog lists everyone, the
+Responsibilities person filter lists the board and whoever holds a role,
+and leaving the board no longer vacates a person's roles. The banking
+holder must still be on the board, through `billing_manager_id()`. `lives_here` false, for someone off the
 board, makes them a non-resident owner: the Non-resident owners group on
 the People tab, never offered on a schedule row, and the person dialog's
 title says so. `livesHere()` is the filter, and a board member always
@@ -173,12 +295,21 @@ Status. On the Responsibilities table, `refLinks()` names the vendor and
 account under the title as `/vendor/<id>` and `/account/<id>` links, which
 `route()` turns into that record's dialog. Deleting an account clears it.
 
-**Passwords live in `account_secrets`, never in `accounts`.** It has row
-level security on, no policy and no grants for anon or authenticated, from
-the migration that created it, so the anon key could never read it even
-before the lockdown. Never add a policy for anon there. The site only
-reaches it through the proxy, so `secretsAvailable` (demo mode or
-`USE_PROXY`) decides whether the password field shows at all. The field is
+**Passwords live in `account_secrets`, never in `accounts`, and encrypted.**
+Evan asked for that on 2026-12-08. `functions/_secrets.js` seals each one
+with AES-256-GCM as `enc:v1:<iv>:<data>`, under a key derived for the
+building from `SECRETS_KEY` by HKDF. The proxy seals the `password` of any
+write to `/rest/v1/account_secrets` and unseals what comes back, so the
+site and the store know nothing of it. A value the building's key cannot
+open comes back null, never as stored. A value without the prefix is from
+before and still reads, and `sealAll()` encrypts those whenever a
+superadmin opens Admin, without returning anything. A query that filters
+on `password` is refused. Without `SECRETS_KEY` the table is refused, and
+`secretsAvailable`, from `SESSION.secrets`, hides the field and skips the
+read. The operator, who holds the key and the database, could still
+decrypt. Only a passphrase kept by each building would close that, and
+Evan has not asked for it. Never add a policy for anon there. Passwords
+are left out of search. The field is
 `type=password` until the eye button is pressed, and resets to hidden each
 time the dialog opens. `saveSecret()` upserts only when the value changed.
 The camera stream host, port and credentials are still kept out of seeded
@@ -233,7 +364,7 @@ non-resident owner with no apartment number yet. `billing_plans` is a repeating 
 `billing_settings` (one row) are the rest. Money is whole cents everywhere.
 All seven have row level security on, no policy and no grants for anon or
 authenticated, so they only work through the proxy, like passwords:
-`billingAvailable` is demo mode or `USE_PROXY`. Never add a policy for anon.
+`billingAvailable` is demo mode or the open building's `billing`. Never add a policy for anon.
 
 **The banking holder.** `billing_settings.manager_task_id` points at a
 responsibility. Whoever holds that responsibility's role is the holder, so
@@ -241,7 +372,7 @@ it follows the board the same way everything else does.
 `billing_manager_id()` resolves it, and the migration picked the one active
 responsibility with "bank" in its title if there was exactly one.
 `manager_member_id` is the holder the board was last told about.
-`billing_claim_manager()` updates it and answers `changed` to exactly one
+`billing_claim_manager(building)` updates it and answers `changed` to exactly one
 caller, who sends the email. The hourly run checks, and the proxy also
 pokes `/run?only=manager` as soon as it sees a difference, so the email
 does not wait for the hour. The site's `managerMember()` and the
@@ -249,9 +380,17 @@ does not wait for the hour. The site's `managerMember()` and the
 it.
 
 **The function.** `supabase/functions/billing/index.ts` has no imports.
-`createBilling({ db, stripe, mail, appUrl, now })` holds all the logic
+`createBilling(deps, building)` holds all the logic for one building
 behind three small interfaces, so `tests/` runs it under Node with stand
-ins. `restDb()` talks to PostgREST and `makeStripe()` to Stripe's REST API
+ins. Its database is `scopedDb(deps.db, building.id)`, which adds the
+building to every read, change and database function call, so no query in
+the billing code can forget it. Use `db`, never `deps.db`, inside it. The
+handler makes one for the building the proxy names in `x-smb-building`,
+`/run` loops over the buildings with `billing` on that are not paused, and
+the webhook finds the building from the apartment, payment or mandate the
+event names, through `buildingOfEvent()`. Each email carries the
+building's name in its header and as the sender, through the `Site` the
+builders are given. `restDb()` talks to PostgREST and `makeStripe()` to Stripe's REST API
 with form fields. It is deployed with `--no-verify-jwt` because Stripe
 cannot send a JWT, so it checks things itself: the webhook by Stripe's
 signature, `/run` not at all since every step is safe to repeat, and
@@ -446,10 +585,9 @@ switch or a Set up autopay button when no bank is linked, then the owners from `
 cannot read the People tab, each with email and phone. Your details
 changes the signed in person's own name and phone through `/profile`,
 `saveProfile()` in the function, which writes only their own
-`board_members` row, found from the Access email. The email is shown but
-not editable, by Evan's choice on 2026-12-02: it is the sign in, and
-Access only lets in the emails on its list, so the board changes it on the
-People tab. Your details is the email first, with an info button whose
+`board_members` row, found from the signed in email. The email is shown but
+not editable, by Evan's choice on 2026-12-02: it is the sign in, so the
+board changes it on the People tab. Your details is the email first, with an info button whose
 tooltip names the billing contact to ask, then Name, then Phone, each on
 its own line. The tooltip shows on hover and on focus, so a tap or the
 keyboard reaches it too. Other owners leaves out the signed in person, and
@@ -478,9 +616,8 @@ holder. `invoiceState()` works out past due from the due date. It is never
 stored. After anything that changes at Stripe, `refreshBilling()` reloads
 the billing tables and `ME`. In demo mode `demoBilling()` stands in for the
 function, and `?as=owner` or `?as=board` previews the other two roles.
-Adding someone's login is two things the site cannot do together: the
-person on an apartment here, and their email on the Access policy in
-Cloudflare. The dialog says so.
+Tying a person with an email to an apartment is all it takes for them to
+sign in.
 
 **Emails.** The billing function builds its own through `noteHtml()`,
 which copies the look of `send-reminders`. Keep the two in step. They
@@ -505,7 +642,8 @@ either without flagging the cost.
 
 ## Migrations
 
-Schema lives in `supabase/migrations/`, applied with `supabase db push` or by
+Schema lives in `supabase/migrations/`, applied with `supabase db push --remote` (the CLI
+now targets the local stack without `--remote`) or by
 the dashboard GitHub integration with "Deploy to production" enabled.
 
 * **Never edit an applied migration.** Add a new timestamped one. The project
@@ -513,10 +651,10 @@ the dashboard GitHub integration with "Deploy to production" enabled.
 * Data migrations must be re-runnable. The existing ones use anti joins on a
   natural key, or only touch rows that have nothing yet, so replays never
   duplicate rows and never resurrect rows deleted in the app.
-* `supabase/reminders-cron.sql` and `supabase/lockdown.sql` are
-  intentionally not migrations. The cron file embeds the project ref and
-  anon key, and the lockdown must wait for the proxy. The cron file
-  schedules two hourly jobs, the emails and the billing run.
+* `supabase/reminders-cron.sql` is intentionally not a migration, because
+  it embeds the project ref and anon key. It schedules two hourly jobs, the
+  emails and the billing run. `lockdown.sql` is gone: the buildings
+  migration drops every "open access" policy itself.
 * The first two migrations still contain em dashes in comments and in starter
   rows that a later migration deletes. They are applied, so they are left
   alone rather than edited.
@@ -530,8 +668,15 @@ not enable branching without flagging the cost.
 One Edge Function, `supabase/functions/send-reminders/index.ts`, sends all
 of them through CloudMailin's API,
 `https://api.cloudmailin.com/api/v0.1/<username>/messages` with the API key
-as a Bearer token. The sender defaults to
-`372 Board <372board@forourschool.org>`. Secrets: `CLOUDMAILIN_USERNAME`,
+as a Bearer token. Each email is sent as its building's name at the
+`FROM_EMAIL` address, through `senderFor()`, and the header shows the
+building's name beside the product's mark, through `setBuilding()`. The
+hourly run goes through the buildings that are not paused, one at a time
+in `forBuilding()`, and names the building in every query. A preview or
+Send now is for the building in `x-smb-building`. `?mail=1` sends one of
+the site's own emails, the waitlist notice or the welcome to a new
+building, or an invitation, for the Pages Functions, which have no mail keys. It needs the
+service key. Secrets: `CLOUDMAILIN_USERNAME`,
 `CLOUDMAILIN_API_KEY`, `FROM_EMAIL`, `APP_URL`. Resend is gone.
 
 The cron in `reminders-cron.sql` runs hourly. `localParts()` turns the
@@ -563,13 +708,8 @@ token up in `responsibilities.mute_token` and then
 and flips `send_reminders` or `muted`. A GET never changes anything, because
 mail scanners open links. A POST with `List-Unsubscribe=One-Click` mutes
 directly, and single item emails carry `List-Unsubscribe` headers for it.
-`/mute` is the one path behind an Access Bypass application, since residents
-have no login. The email logo is `/mute/logo.png`, a copy of
-`apple-touch-icon.png`, so that one bypass covers it too: Access applies a
-path's rule to the paths under it. `pages.dev` is not a zone in the
-account, so Access applications for it are made from the Pages project's
-Enable access policy, then edited to drop the `*` subdomain. README.md,
-"Logins", has the steps.
+`/mute` needs no login, since residents have none. The email logo is
+`/mute/logo.png`, a copy of `apple-touch-icon.png`.
 
 `?dry=1&kind=summary|due|schedule` returns the built email, HTML included,
 and never sends or records. When nothing of that kind goes out today it
@@ -578,9 +718,7 @@ says so in `note`. When none is coming, it builds a sample from real rows
 through `sampleDueNotice()` and `sampleScheduleReminder()`, and `note` says
 it is a sample and whether that kind is switched off. A preview must always
 show an email: Evan found blank previews while the switches were off. `?force=1` sends the summary now. Both need the service
-key once the lockdown has run: `mayPreview()` accepts the service key or a
-service role JWT, and otherwise only allows them while the anon key can
-still read `reminder_settings`. The proxy supplies the service key. **A
+key, checked by `isService()`, which the proxy supplies. **A
 preview must never be gated by the send checks.** The switches, the hour and
 the already sent guards decide whether to SEND, and `dry` skips them all.
 
@@ -620,21 +758,60 @@ The builders are pure on purpose. There is no Deno in the container. To
 test, copy `index.ts` without the `npm:` import line and import it from a
 script run with `node --experimental-strip-types`.
 
-## Mobile navigation
+## The frame
 
-Below 1280px the top bar tabs are hidden and a hamburger opens a left
-sidebar. The top bar holds only the logo, the name, the tabs and the
-account menu, which stays in the top bar at every width.
-Add responsibility lives on the Responsibilities toolbar, by Evan's choice.
-The breakpoint is set by what the top bar holds, not by a device size. The
-logo, nine tabs and the account menu need about 1090px with the test
-fonts, and the breakpoint keeps a margin above that for wider system fonts,
-so adding a tab means testing widths again and probably raising it. When
-Billing became the ninth tab, each tab's side padding went from 12px to 8px
-and the gap from 4px to 2px.
-`MENU_BELOW` in `app.js` matches the breakpoint in `style.css`. `.tabs` is `nowrap` so a too
-small breakpoint shows as horizontal overflow rather than a second row. The
-tabs exist twice in the markup, once in the top bar and once in the sidebar,
+A fixed menu down the left, `#sidenav`, with the page beside it in
+`#shell`. The menu's top shows the building's name over the product's. Its
+pages are grouped: Home, Responsibilities, Schedules, Billing, then People,
+Vendors, Accounts and Fixtures under Directory, then Notifications under
+Settings, and Admin for a superadmin. The top bar holds the search box and
+the account menu. The page's name is an `h1` over its content, set by
+`setPageTitle()`. Below 1024px the menu is hidden and a hamburger opens the
+slide out copy, `#sidebar`. Add responsibility lives on the
+Responsibilities toolbar, by Evan's choice. The `data-tab` keys and the
+addresses did not change when the pages were regrouped: Home is still
+`dashboard` and People is still `board`.
+
+Search is `#global-search`, a combobox with its results in a listbox under
+it. `searchItems()` lists every record in `S` with the address that opens
+it, and `searchFor()` keeps those containing every word typed, names that
+start with the words first. Arrow keys move, Enter or a press opens through
+`route()`, Escape closes, and `/` jumps to the box from anywhere that is
+not a field. A new kind of record needs a line in `searchItems()`.
+Passwords are never in it. Owners and a superadmin with no building have
+no search box.
+
+Signed out, the site is three pages drawn by `showPublic()`: the homepage
+at `/`, which is one line, a Request access button and
+`home-dashboard.png`, then `/login` and `/request`. Any other address is a
+link into the site, so it shows the login and keeps its place for
+afterwards. `tests/home-picture.mjs` makes the picture from the demo's
+Home page with the sample names swapped for ordinary ones. Run it again
+when Home's look changes. In demo mode `/home`, `/login` and `/request`
+show these pages, and `/admin` shows the Admin page with sample buildings.
+`terms.html` and `privacy.html` are plain pages at `/terms` and `/privacy`,
+linked from the signed out pages' footer and under the Request access
+button. They describe what the site really does, so change them when that
+changes: a new company that handles data, a new kind of record, a fee.
+The operator they name is On The Vine Media, LLC, Evan's company, under
+New York law, and the contact is `legal@selfmanagedbuilding.com`, all
+confirmed by Evan on 2026-12-08. No lawyer has read them yet.
+Their prose is one paragraph to a line, by Evan's rule for HTML.
+
+The Admin page has three tabs, `/admin`, `/admin/waitlist` and
+`/admin/payments`, through `setAdminTab()`. Buildings has View as admin,
+which is `openBuilding()`, with Billing on or off and Pause. Waitlist lists
+every request, the waiting ones first. Payments comes from
+`smb_admin_payments()`, fetched when its tab first opens, and
+`renderAdminPayments()` totals what was paid and shows it by building, by
+apartment or payment by payment, from `adminPay`. Processed counts bank
+and card payments that succeeded. Payments a board recorded itself are
+shown apart, since they did not go through the site. A payment belongs to
+an apartment, not to a person, so "by user" is by apartment with its
+owners' names.
+
+`MENU_BELOW` in `app.js` matches the breakpoint in `style.css`. The
+tabs exist twice in the markup, once in the left menu and once in the slide out copy,
 and `showView()` keeps both copies in sync by `data-tab`. `showView()` also
 writes the tab to the address as a path, `/name`, with plain `/` for the
 dashboard, through `setAddress()`, and `route()` reads it on load and on
@@ -723,7 +900,17 @@ when there are any, Residents and Non-resident owners grids. Inside it is
 still `board`: `data-tab`, `#view-board`, `renderMembers()`. Its address is
 `/people`, and `route()` still takes `/board` for older links. Add resident or
 owner and Add board member open the same dialog with the "On the board" box
-unticked or ticked. The title follows the boxes: board member, resident, or non-resident owner when "Lives in the building" is unticked. A role
+unticked or ticked. The title follows the boxes: board member, resident, or non-resident owner when "Lives in the building" is unticked. Invite,
+the toolbar's primary button, opens `#invite-modal`: name, email, Invite
+as, then an apartment select and "Lives in the building" for an owner, or
+a free apartment field otherwise, which an owner also gets where the
+building has no apartments to choose. `inviteCall()` posts
+to `/api/invite` and the page pushes the returned row into `S.members`,
+so the page never inserts an invited person itself. `demoInvite()` acts it
+out in demo mode. A tile shows an Invited badge while `invitePending()`:
+invited and not yet signed in. The person dialog's
+`#mf-invite-row` sends the invitation again until `signed_in_at` is set,
+and asks for a changed email to be saved first. A role
 card is the role and its holder, and opens the role modal. A person tile is
 the picture, name, apartment, email and phone, with no role and no count.
 It is a `div`, not a button, because the email and phone are links: the
@@ -734,22 +921,18 @@ vacant roles too.
 
 ## Colour
 
-Hovered tabs, Billing's tabs, the owner's tabs and sortable headings all
-use `--hover` with `--primary-dark` text, which Evan asked to be more
-obvious than the near white it was. Use it for any new hover state.
-
-Every tab uses the dashboard's palette. A `tone-amber`, `tone-blue`,
-`tone-purple`, `tone-green` or `tone-slate` class sets `--tone`,
-`--tone-soft` and `--tone-line`, and `.group-heading`, `.info-card`,
-`.schedule-card` and `.settings-block` inside it pick them up for the label,
-the left edge and the subtitle. There is no red tone, because red means
-overdue. Vendors are green when contracted and blue when recommended, roles
-purple, members blue, residents slate. On the Notifications tab the summary
-is blue, due notices amber and schedule reminders green. Accounts and
-fixtures take a tone from their category through `ACCOUNT_TONE` and
-`FIXTURE_TONE`, falling back to blue. Category badges on responsibilities
-stay neutral so they do not compete with the status colours. New tones must
-meet AA on white and on their own tint.
+Evan asked on 2026-12-08 for fewer colours and less styling. Colour now
+only says something: red is overdue, amber is due soon, green is done or
+on, and blue is the one thing to press or the page that is open. The block
+headed "the plain look" at the end of `style.css` does this by overriding
+what came before: the tone classes (`tone-amber`, `tone-blue` and so on)
+are still in the markup and in `ACCOUNT_TONE` and `FIXTURE_TONE` but set
+nothing, section headings and the dashboard's status headings are small
+grey capitals, cards have one thin border and no coloured edge, tables
+have white headings, and nothing has a shadow but the menus that float.
+Do not add tints, coloured edges or shadows back. Sortable headings and
+search results use `--hover` or `--primary-soft` when hovered. Anything new
+must meet AA.
 
 ## People's pictures
 
@@ -762,16 +945,61 @@ capture phase `error` listener removes the image and remembers the hash in
 sends a hash of each person's email to gravatar.com. A vacant role shows
 the first letter of the role, and an unassigned item shows NA.
 
+## What a resident or an owner sees
+
+`reader()` is true for a login that is on People but not on the board,
+from `SESSION.role`. `myId()` is their People row. `applyRole()`, run from
+`renderAll()`, puts `read-only` on the body and hides the Accounts tab,
+and the Notifications tab and its Settings label unless `seesNotices()`:
+the board, or a reader who holds an active responsibility or is on a
+schedule row. `renderBilling()` hides Billing from a reader who is not an
+owner. The store's `load()` skips the accounts, the passwords and the
+billing tables for a reader, which the proxy would refuse.
+
+The `read-only` class hides the add buttons, the schedule cards' Edit and
+the invitation row. A record's dialog still opens: `openModal()` calls
+`lockModal()` for the ids in `RECORD_MODALS`, which disables every field,
+hides every button in the body, drops "Edit" from the title and puts focus
+on Close. The Done button shows only on rows where `memberOfTask(t)` is
+`myId()`. `route()` sends a reader's billing addresses to `/mine` when
+they own and to Home when they do not, and `/accounts` to Home.
+
+An owner used to get the apartment page alone, with the menu hidden by
+`owner-mode`. Now they get the frame, and Billing in it is their
+apartment: `ownerMode()` still means "billing shows my apartment".
+`owner-mode` is left for a board member looking at their own apartment
+through the account menu, and for the page that says a login opens
+nothing.
+
+For a reader the Notifications page is `#my-notices`, from
+`renderMyNotices()`, in place of the board's form: the address the emails
+go to, a Due notices table of the responsibilities they hold and a
+Schedule reminders table of the rows they are on. Emails reads On only
+when the building's switch and the item's own are both on.
+
+Your account, `#me-modal`, opens from the account menu for anyone with a
+People row: name and phone through `/auth/profile`, and Change email,
+which asks for the new address, then the code, then reloads the page as
+the new address. A superadmin has no Change email.
+
+Demo mode shows both with `?as=owner` and `?as=resident`. The sample owner
+is the President, so some rows have Done, and the sample resident is on
+the trash schedule, so both see Notifications.
+
 ## Account menu
 
 `#user-btn` at the right of the top bar is the signed in person: their
 Gravatar over two initials, or a plain figure when the billing function
 could not say who they are. `renderUserMenu()` builds it and the menu from
-`whoAmI()`, which reads `ME` and falls back to the member row.
-`hashEmails()` hashes `ME.email` too, because an owner who is not on the
-board is not in `S.members`. The menu holds the name, without the email,
+`whoAmI()`, which reads `ME` and falls back to the member row and then to
+`SESSION`.
+The menu holds the name, without the email,
 which everyone knows, then the two views as `menuitemradio` when
-`canSwitch()`, then a rule and Sign out when `USE_PROXY` is on. Sign out
+`canSwitch()`, then the person's buildings as `menuitemradio` when there
+is more than one, which `openBuilding()` opens by posting to
+`/auth/building` and reloading, then Your account for anyone with a People
+row, then Admin for a superadmin, then a rule and Sign out outside demo
+mode. Sign out
 has no check column, so it lines up with the name, as Evan asked. With neither it is hidden, which is demo mode as an owner. Arrow
 keys move through it, Escape closes it and returns focus, and Tab or a
 click elsewhere closes it. It must not close on `focusout`: Safari does not
@@ -780,11 +1008,13 @@ The choice in use carries a check mark, not colour alone.
 
 ## Logo
 
-`logo.svg` is the monster face from the building's Halloween balcony
-display. `favicon.svg` is a simpler cut that survives 16px. `favicon.png`
-and `apple-touch-icon.png` are renders of those two, so regenerate them if
-the SVGs change. `mute/logo.png` is a copy of `apple-touch-icon.png` for the
-emails, so copy it again when that changes.
+`logo.svg` is the product's mark, a white building on a blue square, and
+`favicon.svg` is the same drawing. `favicon.png` and `apple-touch-icon.png`
+are renders of it, made with `rsvg-convert`, so regenerate them if the SVG
+changes. `mute/logo.png` is a copy of `apple-touch-icon.png` for the
+emails, so copy it again when that changes. The monster face from 372
+12th's balcony is gone, since the site is no longer one building's. A
+building has no logo of its own, only its name.
 
 ## Fixtures
 
@@ -796,8 +1026,8 @@ linked, and both end up as an address in `fixtures.image_url`. An upload is
 shrunk in the browser to 1200px by `shrinkImage()` and put in the public
 Storage bucket `fixture-images` through `store.upload()`, which the demo
 store answers with a page only blob address. The bucket is public, images
-only, 5 MB a file. Before the lockdown anon may add to it, afterwards only
-the proxy can. Replacing or removing a picture leaves the old file in the
+only, 5 MB a file. Only the proxy can add to it, with the service key, for
+a board member. Replacing or removing a picture leaves the old file in the
 bucket. Nothing deletes it, which is fine at this size.
 
 Paint swatches were read from Benjamin Moore's own colour pages, from the
@@ -899,6 +1129,21 @@ The apartment is stored as a bare number, since "Apt" is implied, and
 
 ## Testing
 
+README.md, "Testing on your own computer", runs the real thing locally:
+`supabase start`, `supabase functions serve` and `wrangler pages dev` on
+port 8788, with `.dev.vars` and `supabase/functions/.env` made from the
+local stack's keys, both ignored by git. `supabase/config.toml` holds the
+local login settings for that: Site URL `http://localhost:8788`, an 8
+digit code that lasts ten minutes, sign ups off, and the Magic Link
+template from `supabase/templates/sign-in-email.html`. A push to main
+skips the `[auth]` section on the live project, and nothing runs `supabase
+config push`, so these never reach it. Do not add a `[remotes]` block
+without asking. A local test exercises the legacy key setup the live
+project has. A new hosted Supabase project would not: new projects have no
+`anon` or `service_role` key, which `mintToken()` and the service key
+calls assume. Evan asked on 2026-12-09 to test without changing the live
+site.
+
 Serve locally with `python3 tests/serve.py 8000`, which answers any path
 that is not a file with `index.html` as Pages does, and drive demo mode
 with Playwright. `python3 -m http.server` breaks on any address but `/`. In demo mode a reload
@@ -909,24 +1154,40 @@ that live in the repo, with no dependencies. `tests/billing.test.mjs`
 drives the billing function through `tests/fakes.mjs`, an in memory
 database, Stripe and mailer seeded with the six apartments: the run at each
 hour, autopay once, the webhook, failures, the increase around February 1,
-the card fee, roles and the handler's checks. `tests/proxy.test.mjs` signs
-real Access tokens and checks what each role can reach. Run them after any
-change to the function, the proxy or `_role.js`, and add a case for any new
-rule about money.
+the card fee, roles, the handler's checks, and two buildings side by side:
+one's run, people and invoices never touching the other's.
+`tests/proxy.test.mjs` stands in for Supabase Auth and the database
+functions and checks the proxy, `/auth` and `/api/admin`: the building
+token and its signature, what each role reaches, a cookie naming someone
+else's building, superadmins, a paused building, the session refresh, the
+Access login during the change, who is sent a code, the waitlist and its
+hidden field, stored passwords: sealed on the way in, readable by the
+building's board, refused to a superadmin looking in, shut without the key,
+invitations: who may send one, the three kinds, the escaped email, no
+date when the email fails, and the first sign in being recorded, and
+readers: the tables a resident or an owner may read, the one write, the
+token's marks, the mute secret, a person's own details and the email
+change. Run them after any change to a function or `_role.js`, and
+add a case for any new rule about money or about who sees what.
 
 None of that touches Stripe. The Stripe calls themselves have only been
 checked against Stripe's documentation, so after changing one, run the
 steps under README.md, "Billing", in Stripe's test mode.
 
 Worth repeating after changes: add, edit and delete for every
-record type including roles and residents, Mark done on a recurring item
+record type including roles and residents, Invite as each of its kinds
+and Send again from the person's dialog, the site as `?as=owner` and
+`?as=resident` including a locked dialog, Done on an own row and Your
+account, Mark done on a recurring item
 (row count unchanged, still active, and the next date is right), each status
 filter view including which of the badge and done button show, reassigning
 a role and checking the member's list follows, moving a member to resident
 vacating their roles, the reminder box on a responsibility, the password
 field and its eye button, links add and remove, the Filter button and its
 filters, sorting by each heading in both directions on every table, Escape closing a
-dialog, the Notifications tab, the Billing tab as the banking holder, as
+dialog, the search box for each kind of record, the menu at 1025px and at
+1024px, the signed out pages, the Admin page, the Notifications tab, the
+Billing tab as the banking holder, as
 `?as=board` and as `?as=owner` (its four tabs by mouse, keyboard and
 address, add, edit, void and record a payment on an
 invoice, a repeating charge and its amounts, who can sign in for an
@@ -942,18 +1203,20 @@ the validation messages, drag reorder and the x, and the mobile viewport.
 The container blocks jsDelivr, so `window.supabase` is undefined here. To
 test proxy mode, install `@supabase/supabase-js@2` with npm, serve its
 `dist/umd/supabase.js` for the jsDelivr URL with `page.route`, stub
-`config.js` with `USE_PROXY: true`, and stub `**/api/sb/**`. Every request
-should go to `/api/sb/`, none to supabase.co. The first request is
-`/functions/v1/billing/me`. Answer it with role `owner` to check that
+`config.js` with an address and key, and stub `**/auth/**`,
+`**/api/sb/**`, `**/api/admin/**` and `**/api/invite`. Every request should go to those,
+none to supabase.co. The first request is `/auth/me`: answer 401 for the
+signed out pages, a session with no building for `#view-none`, a
+superadmin with no building for the Admin page alone, or a building
+without billing to check that nothing of billing is asked for. With
+billing, the second is `/functions/v1/billing/me`. Answer it with role `owner` to check that
 nothing under `/rest/` is asked for, and with a `url` from `setup` or `pay`
 that leads back to `/?linked=cs_x#mine` to check the return from Stripe:
 `confirm` is called and the session id leaves the address.
 
 The Pages Functions run under Node 22 with a `package.json` of
-`{"type":"module"}` next to a copy, a stubbed global `fetch`, and RSA keys
-made with `crypto.subtle` to sign test Access tokens. Check a good token, a
-wrong audience, issuer, key and signature, an expired one, path escapes, the
-missing configuration case, and the mute page's GET, POST and one click.
+`{"type":"module"}` next to a copy and a stubbed global `fetch`, which is
+how `tests/proxy.test.mjs` runs them.
 
 Playwright note: `.info-card` matches cards in hidden views too, so scope
 selectors to the visible section, for example `#view-accounts .info-card`.
@@ -963,10 +1226,18 @@ instead of the modal, so click the heading.
 Migrations can be verified without Docker. Run `initdb` on a scratch cluster,
 `create role anon; create role authenticated; create role service_role;`,
 then psql the migration files in order and re-run them to confirm they are
-idempotent, then run `lockdown.sql` twice and check no public policy is
-left. Last verified this way on Postgres 16 on 2026-12-01, along with
-`billing_whoami()`, `billing_claim_manager()` and `billing_apply_increases()`
-and that anon can neither read a billing table nor call them.
+idempotent. Give `service_role` `bypassrls`, as Supabase does. Then add a
+second building with `smb_admin_add_building()` and, as `authenticated`
+with `request.jwt.claims` set to a `smb_building`, check that only that
+building's rows show, that a row cannot be put in or moved to another
+building, that no claim shows nothing, and that anon is refused. With
+`smb_ro` and a `smb_member` in the claims, check that the accounts, the
+passwords and the billing tables show nothing, that an insert is refused
+and an update or delete touches no row, and that the one update allowed,
+on a responsibility whose role that member holds, cannot change a title,
+a role or a finished item. Last verified this way on Postgres 16 on
+2026-12-09, along with the `smb_` functions, the waitlist, and that no
+"open access" policy is left.
 
 ## Keep documentation current
 

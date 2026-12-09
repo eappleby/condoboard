@@ -34,6 +34,16 @@
   // Data stores
   // ------------------------------------------------------------------
   const demoMode = !CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY;
+  // Who is signed in, from /auth/me: their email, their buildings, the one
+  // that is open and what they are in it. Null until start() has asked.
+  let SESSION = null;
+  const PRODUCT = "Self-Managed Building";
+  function buildingName() { return (SESSION && SESSION.building && SESSION.building.name) || PRODUCT; }
+  function buildingAddress() { return (SESSION && SESSION.building && SESSION.building.address) || ""; }
+  function buildingSlug() { return buildingName().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "building"; }
+  // A superadmin with no building open sees the admin page and nothing else.
+  let adminOnlyMode = false;
+  const adminOnly = () => adminOnlyMode;
   const MONTHS_SEED = ["January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December"];
 
@@ -194,10 +204,10 @@
           q(client.from(TABLE.vendors).select("*").order("name")),
           q(client.from(TABLE.tasks).select("*").order("due_date", { ascending: true, nullsFirst: false })),
           q(client.from(TABLE.links).select("*")),
-          q(client.from(TABLE.accounts).select("*").order("name")),
+          reader() ? Promise.resolve([]) : q(client.from(TABLE.accounts).select("*").order("name")),
           // Non fatal: if the settings migration has not been applied yet the
           // rest of the app should still load, with defaults in the form.
-          q(client.from(TABLE.settings).select("*").eq("id", 1)).catch(() => []),
+          q(client.from(TABLE.settings).select("*")).catch(() => []),
           q(client.from(TABLE.schedules).select("*").order("position")).catch(() => []),
           q(client.from(TABLE.scheduleSlots).select("*").order("position")).catch(() => []),
           q(client.from(TABLE.fixtures).select("*").order("position")).catch(() => []),
@@ -206,12 +216,12 @@
           q(client.from(TABLE.slotRanges).select("*").order("position")).catch(() => []),
           q(client.from(TABLE.slotPeople).select("*").order("position")).catch(() => []),
           // Empty without the proxy, since the anon key cannot read this table.
-          q(client.from(TABLE.secrets).select("*")).catch(() => []),
+          secretsAvailable && !reader() ? q(client.from(TABLE.secrets).select("*")).catch(() => []) : Promise.resolve([]),
         ]);
         return Object.assign({
           members, roles, vendors, contacts, tasks, links, accounts,
           settings: settings[0] || null, schedules, scheduleSlots, fixtures, slotRanges, slotPeople, secrets,
-        }, await this.loadBilling());
+        }, billingAvailable && !reader() ? await this.loadBilling() : {});
       },
       // The billing tables, which only the proxy can read. Loaded again
       // after anything changes at Stripe.
@@ -223,7 +233,7 @@
           q(client.from(TABLE.planAmounts).select("*")).catch(none),
           q(client.from(TABLE.invoices).select("*").order("due_date", { ascending: false })).catch(none),
           q(client.from(TABLE.payments).select("*").order("created_at")).catch(none),
-          q(client.from(TABLE.billing).select("*").eq("id", 1)).catch(none),
+          q(client.from(TABLE.billing).select("*")).catch(none),
         ]);
         return { units, plans, planAmounts, invoices, payments, billing: billing[0] || null };
       },
@@ -253,14 +263,17 @@
     };
   }
 
-  // With USE_PROXY the site reaches Supabase through the Pages Function at
-  // /api/sb, which checks the Cloudflare Access login and adds the service
-  // key. Without it, requests go straight to Supabase with the anon key.
+  // The site reaches Supabase only through the Pages Function at /api/sb,
+  // which checks the login and names the building. Row level security
+  // shows each request its own building's rows, so no query here filters
+  // by building. The anon key in config.js opens nothing.
   function apiBase() {
-    return CFG.USE_PROXY ? location.origin + "/api/sb" : CFG.SUPABASE_URL.replace(/\/$/, "");
+    return location.origin + "/api/sb";
   }
   // Passwords are only shown and saved where the anon key is not in use.
-  const secretsAvailable = demoMode || !!CFG.USE_PROXY;
+  // Stored passwords are for the building's own board. start() sets this:
+  // false for a superadmin looking in, and when the site has no key for them.
+  let secretsAvailable = true;
 
   // Built lazily, on first use.
   let store = null;
@@ -331,6 +344,25 @@
   function onBoard(m) { return m.on_board !== false; }
   function livesHere(m) { return onBoard(m) || m.lives_here !== false; }
   function boardMembers() { return S.members.filter(onBoard); }
+  // Someone on People who is not on the board, a resident or an owner,
+  // reads the building's pages and changes nothing but their own details
+  // and the done state of a responsibility they hold. The proxy and the
+  // database enforce that. This only decides what to draw.
+  function reader() { return !!(SESSION && SESSION.role && !SESSION.role.board && SESSION.role.reader); }
+  function myId() { return (SESSION && SESSION.role && SESSION.role.member_id) || null; }
+  function myTasks() { const id = myId(); return id ? S.tasks.filter((t) => isActive(t) && memberOfTask(t) === id) : []; }
+  function mySlotPeople() { const id = myId(); return id ? S.slotPeople.filter((p) => p.member_id === id) : []; }
+  // The Notifications page is the board's, and also shows a resident or
+  // an owner what they are emailed, once there is something to show.
+  function seesNotices() { return !reader() || myTasks().length > 0 || mySlotPeople().length > 0; }
+  function applyRole() {
+    const ro = reader();
+    document.body.classList.toggle("read-only", ro);
+    const hide = (tab, off) => document.querySelectorAll('.tab[data-tab="' + tab + '"]').forEach((t) => { t.hidden = off; });
+    hide("accounts", ro);
+    hide("notifications", !seesNotices());
+    document.querySelectorAll('.nav-label[data-group="settings"]').forEach((l) => { l.hidden = !seesNotices(); });
+  }
   function roleById(id) { return S.roles.find((r) => r.id === id); }
   function sortedRoles() {
     return S.roles.slice().sort((a, b) =>
@@ -663,7 +695,7 @@
         "<td>" + (t.estimated_cost != null ? esc(fmtMoney(t.estimated_cost)) : "") + "</td>" +
         '<td class="t-status">' + (showStatus ? '<span class="badge badge-' + (isActive(t) ? "open" : t.status) + '">' +
           STATUS_LABEL[t.status] + "</span>" : "") +
-          (!done && !isOngoing(t) ? '<button type="button" class="btn-done" data-done="' + t.id + '" aria-label="Mark done">' +
+          (!done && !isOngoing(t) && (!reader() || memberOfTask(t) === myId()) ? '<button type="button" class="btn-done" data-done="' + t.id + '" aria-label="Mark done">' +
             '<svg viewBox="0 0 16 16" width="14" height="14" aria-hidden="true" focusable="false">' +
             '<path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2.2" ' +
             'stroke-linecap="round" stroke-linejoin="round"/></svg>Done</button>' : "") +
@@ -739,7 +771,8 @@
       '<div class="info-card card-stretch tone-' + tone + '">' +
         '<div class="member-head">' + avatar(m, "avatar-lg") +
         '<div><h3><button type="button" class="card-open" data-member="' + m.id + '">' + esc(m.name) + "</button></h3>" +
-        (m.apartment ? '<div class="sub">Apartment ' + esc(m.apartment) + "</div>" : "") + "</div></div>" +
+        (m.apartment ? '<div class="sub">Apartment ' + esc(m.apartment) + "</div>" : "") +
+        (invitePending(m) ? '<div class="invite-tag"><span class="badge badge-cat">Invited</span></div>' : "") + "</div></div>" +
         (m.email ? '<div class="contact-line"><a href="mailto:' + esc(m.email) + '">' + esc(m.email) + "</a></div>" : "") +
         (m.phone ? '<div class="contact-line"><a href="tel:' + esc(m.phone) + '">' + esc(m.phone) + "</a></div>" : "") +
         "</div>";
@@ -759,10 +792,11 @@
       CATEGORIES.map((c) => "<option>" + esc(c) + "</option>").join("");
     $("filter-assignee").innerHTML =
       '<option value="">Everyone</option><option value="none">Unassigned</option>' +
-      boardMembers().map((m) => '<option value="' + m.id + '">' + esc(m.name) + "</option>").join("");
+      S.members.filter((m) => onBoard(m) || rolesOf(m.id).length).map((m) => '<option value="' + m.id + '">' + esc(m.name) + "</option>").join("");
   }
 
   function renderAll() {
+    applyRole();
     renderDashboard();
     renderTaskTable();
     renderVendors();
@@ -803,9 +837,22 @@
   // Modals
   // ------------------------------------------------------------------
   let lastFocused = null;
+  // A record's dialog shows the same fields to a resident or an owner,
+  // with nothing to type in and nothing to press but Close.
+  const RECORD_MODALS = new Set(["task-modal", "vendor-modal", "fixture-modal", "schedule-modal", "member-modal", "role-modal"]);
+  function lockModal(id) {
+    const m = $(id);
+    m.classList.add("locked");
+    m.querySelectorAll(".modal-body input, .modal-body select, .modal-body textarea").forEach((el) => { el.disabled = true; });
+    m.querySelectorAll(".modal-body button").forEach((b) => { b.hidden = true; });
+    const h = m.querySelector(".modal-head h2");
+    h.textContent = h.textContent.replace(/^Edit /, "").replace(/^./, (c) => c.toUpperCase());
+    setTimeout(() => m.querySelector(".btn-close").focus(), 0);
+  }
   function openModal(id) {
     lastFocused = document.activeElement;
     $(id).hidden = false;
+    if (reader() && RECORD_MODALS.has(id)) lockModal(id);
   }
   function closeModal(id) {
     $(id).hidden = true;
@@ -1333,6 +1380,7 @@
     $("mf-email").value = m ? (m.email || "") : "";
     $("mf-phone").value = m ? (m.phone || "") : "";
     $("mf-delete").hidden = !m;
+    syncInviteRow(m);
     syncMemberKind();
     openModal("member-modal");
     $("mf-name").focus();
@@ -1356,13 +1404,6 @@
       if (id) {
         const existing = memberById(id);
         const patch = await getStore().update("members", id, row);
-        // Only people on the board hold roles.
-        if (!row.on_board) {
-          for (const r of S.roles.filter((x) => x.member_id === id)) {
-            await getStore().update("roles", r.id, { member_id: null });
-            r.member_id = null;
-          }
-        }
         Object.assign(existing, patch || row);
       } else {
         S.members.push(await getStore().insert("members", row));
@@ -1374,6 +1415,175 @@
       renderFilterOptions();
       renderAll();
     } catch (err) { fail(err); }
+  });
+
+  // ---------------- your account ----------------
+  // Anyone on People changes their own name, phone and email here, from
+  // the account menu. There are no passwords: a new email is proved with a
+  // code sent to it, the way a login is, and the page then reloads as the
+  // new address.
+  function meEmailStep(n) {
+    $("me-email-change").hidden = n !== 0 || !!(SESSION && SESSION.superadmin && !demoMode);
+    $("me-email-step1").hidden = n !== 1;
+    $("me-email-step2").hidden = n !== 2;
+    $("me-email-new").required = n === 1;
+    $("me-email-code").required = n === 2;
+  }
+  function openMeModal() {
+    const m = myId() ? memberById(myId()) : null;
+    const who = whoAmI();
+    $("me-name").value = (m && m.name) || who.name || "";
+    $("me-phone").value = (m && m.phone) || "";
+    $("me-email-now").textContent = who.email;
+    $("me-email-form").reset();
+    meEmailStep(0);
+    openModal("me-modal");
+    $("me-name").focus();
+  }
+  $("me-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("me-name").value.trim().replace(/\s+/g, " ");
+    const phone = $("me-phone").value.trim();
+    if (!name) { toast("Enter your name.", true); $("me-name").focus(); return; }
+    $("me-save").disabled = true;
+    try {
+      const r = demoMode ? { member: { name, phone: phone || null } } : await post("/auth/profile", { name, phone });
+      const m = myId() ? memberById(myId()) : null;
+      if (m) { m.name = r.member.name; m.phone = r.member.phone; }
+      if (SESSION.role) SESSION.role.name = r.member.name;
+      if (ME) { ME.name = r.member.name; ME.phone = r.member.phone; }
+      syncUnits();
+      closeModal("me-modal");
+      toast("Saved.");
+      renderFilterOptions();
+      renderAll();
+    } catch (err) { toast(err.message, true); }
+    $("me-save").disabled = false;
+  });
+  $("me-email-change").addEventListener("click", () => { meEmailStep(1); $("me-email-new").focus(); });
+  $("me-email-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = $("me-email-new").value.trim().toLowerCase();
+    const confirming = !$("me-email-step2").hidden;
+    const btn = $(confirming ? "me-email-confirm" : "me-email-send");
+    btn.disabled = true;
+    try {
+      if (!confirming) {
+        if (!demoMode) await post("/auth/email", { email });
+        $("me-email-sent").textContent = demoMode ? "Demo mode. Nothing is sent." : "Enter the code sent to " + email + ".";
+        meEmailStep(2);
+        $("me-email-code").focus();
+      } else if (demoMode) {
+        const m = myId() ? memberById(myId()) : null;
+        if (m) m.email = email;
+        await hashEmails();
+        closeModal("me-modal");
+        toast("Email changed.");
+        renderAll();
+      } else {
+        await post("/auth/email/verify", { email, code: $("me-email-code").value });
+        location.reload();
+        return;
+      }
+    } catch (err) { toast(err.message, true); }
+    btn.disabled = false;
+  });
+
+  // ---------------- invitations ----------------
+  // Invite adds a person and emails them a link to sign in. The server
+  // does both, in functions/api/invite.js, and demo mode acts it out.
+  function invitePending(m) { return !!m.invited_at && !m.signed_in_at && !!String(m.email || "").trim(); }
+  function invalid(msg) { const err = new Error(msg); err.invalid = true; return err; }
+
+  function demoInvite(body) {
+    const at = new Date().toISOString();
+    if (body.member_id) {
+      return { ok: true, new: false, emailed: true, member: Object.assign({}, memberById(body.member_id), { invited_at: at }) };
+    }
+    const email = body.email.trim().toLowerCase();
+    if (S.members.some((m) => String(m.email || "").trim().toLowerCase() === email)) {
+      throw invalid("Someone with that email is already on People. Open them to send the invitation.");
+    }
+    const u = body.kind === "owner" && body.unit_id ? unitById(body.unit_id) : null;
+    return { ok: true, new: true, emailed: true, member: { id: crypto.randomUUID(), name: body.name.trim(), email, phone: null,
+      apartment: (u ? apartment(u.apartment) : apartment(body.apartment)) || null, on_board: body.kind === "board",
+      lives_here: body.kind !== "owner" || body.lives_here === true, billing_unit_id: u ? u.id : null,
+      invited_at: at, signed_in_at: null } };
+  }
+  async function inviteCall(body) {
+    if (demoMode) return demoInvite(body);
+    const resp = await fetch("/api/invite", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) {
+      const err = new Error(data.error || "The invitation returned " + resp.status + ".");
+      err.invalid = resp.status < 500;
+      throw err;
+    }
+    return data;
+  }
+
+  // Where the building bills, an owner is invited to one of its
+  // apartments, which is what shows them its billing.
+  function syncInviteKind() {
+    const owner = $("iv-kind").value === "owner";
+    const pick = owner && $("iv-unit").options.length > 0;
+    $("iv-unit-field").hidden = !pick;
+    $("iv-lives-row").hidden = !owner;
+    $("iv-apartment-field").hidden = pick;
+    $("iv-unit").required = pick;
+  }
+  function openInviteModal() {
+    $("invite-form").reset();
+    const units = billingAvailable ? (S.units || []).slice().sort((a, b) => (a.position || 0) - (b.position || 0)) : [];
+    $("iv-unit").innerHTML = units.map((u) => '<option value="' + u.id + '">' + esc(unitLabel(u)) + "</option>").join("");
+    syncInviteKind();
+    openModal("invite-modal");
+    $("iv-name").focus();
+  }
+  $("iv-kind").addEventListener("change", syncInviteKind);
+
+  $("invite-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const kind = $("iv-kind").value;
+    const owner = kind === "owner";
+    $("iv-send").disabled = true;
+    try {
+      const r = await inviteCall({ name: $("iv-name").value.trim(), email: $("iv-email").value.trim(), kind,
+        unit_id: owner && $("iv-unit").value ? $("iv-unit").value : null, lives_here: owner && $("iv-lives").checked,
+        apartment: owner && $("iv-unit").value ? "" : $("iv-apartment").value.trim() });
+      S.members.push(r.member);
+      await hashEmails();
+      syncUnits();
+      closeModal("invite-modal");
+      toast(r.emailed ? "Invitation sent." : "Added, but the email could not be sent. Open them to send it again.", !r.emailed);
+      renderFilterOptions();
+      renderAll();
+      if (owner && billingAvailable) await refreshBilling();
+    } catch (err) { billFail(err); }
+    $("iv-send").disabled = false;
+  });
+
+  // The person's dialog sends the invitation again, until they sign in.
+  function syncInviteRow(m) {
+    const show = !!m && !!String(m.email || "").trim() && !m.signed_in_at;
+    $("mf-invite-row").hidden = !show;
+    if (!show) return;
+    $("mf-invite-state").textContent = m.invited_at ? "Invited " + fmtDate(ymd(new Date(m.invited_at))) : "";
+    $("mf-invite").textContent = m.invited_at ? "Send again" : "Send invitation";
+  }
+  $("mf-invite").addEventListener("click", async () => {
+    const m = memberById($("mf-id").value);
+    if (!m) return;
+    if ($("mf-email").value.trim() !== String(m.email || "").trim()) { toast("Save the new email first.", true); return; }
+    $("mf-invite").disabled = true;
+    try {
+      const r = await inviteCall({ member_id: m.id });
+      if (r.member && r.member.invited_at) m.invited_at = r.member.invited_at;
+      syncInviteRow(m);
+      renderMembers();
+      toast(r.emailed ? "Invitation sent." : "The email could not be sent.", !r.emailed);
+    } catch (err) { billFail(err); }
+    $("mf-invite").disabled = false;
   });
 
   $("mf-delete").addEventListener("click", async () => {
@@ -1400,7 +1610,7 @@
     $("role-modal-title").textContent = r ? "Edit role" : "Add role";
     $("rf-id").value = r ? r.id : "";
     $("rf-name").value = r ? r.name : "";
-    fillSelect($("rf-member"), boardMembers(), r ? r.member_id : "", "Vacant");
+    fillSelect($("rf-member"), S.members.slice().sort((a, b) => a.name.localeCompare(b.name)), r ? r.member_id : "", "Vacant");
     $("rf-delete").hidden = !r;
     openModal("role-modal");
     $("rf-name").focus();
@@ -2032,9 +2242,9 @@
   // ------------------------------------------------------------------
   // Billing: common charges and other invoices, paid through Stripe
   // ------------------------------------------------------------------
-  // The billing tables have no anon access at all, so like passwords they
-  // only exist in demo mode or behind the proxy.
-  const billingAvailable = demoMode || !!CFG.USE_PROXY;
+  // Billing is switched on per building by a superadmin. start() sets this
+  // once it knows the building.
+  let billingAvailable = demoMode;
   // Who is signed in, from the billing function: their role, whether they
   // hold the banking responsibility, and their own apartment with its
   // invoices and payments. Null when the function could not be reached.
@@ -2064,24 +2274,34 @@
 
   // ---------------- account menu ----------------
   // The signed in person's picture, from Gravatar, over their initials. It
-  // opens a menu with the two views, for someone who has both, and Sign
-  // out, which ends the Cloudflare Access session and so only shows where
-  // Access is in front of the site.
+  // opens a menu with the two views, for someone who has both, the
+  // person's other buildings, Admin for a superadmin, and Sign out.
   function initials(name) {
     const parts = String(name || "").trim().split(/\s+/).filter(Boolean);
     return ((parts[0] || "").charAt(0) + (parts.length > 1 ? parts[parts.length - 1].charAt(0) : "")).toUpperCase();
   }
   function whoAmI() {
     const m = ME && ME.member_id ? memberById(ME.member_id) : null;
-    return { name: (ME && ME.name) || (m && m.name) || "", email: (ME && ME.email) || (m && m.email) || "" };
+    const role = (SESSION && SESSION.role) || {};
+    const mine = myId() ? memberById(myId()) : null;
+    return { name: (mine && mine.name) || (ME && ME.name) || (m && m.name) || role.name || "",
+      email: (mine && mine.email) || (ME && ME.email) || (m && m.email) || (SESSION && SESSION.email) || "" };
   }
   const TICK = '<svg class="tick" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M2.5 8.5l3.5 3.5 7.5-8" ' +
     'fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const PERSON = '<svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true" focusable="false"><circle cx="12" cy="8.5" r="4" ' +
     'fill="currentColor"/><path d="M4 20.5c0-4 3.6-6.5 8-6.5s8 2.5 8 6.5z" fill="currentColor"/></svg>';
   function renderUserMenu() {
-    const signOut = !!CFG.USE_PROXY, both = canSwitch();
-    $("user-menu-wrap").hidden = !(signOut || both);
+    const signOut = !demoMode && !!SESSION, both = canSwitch();
+    const others = SESSION ? (SESSION.buildings || []) : [];
+    const here = SESSION && SESSION.building ? SESSION.building.id : null;
+    // The buildings to choose from. A superadmin's open building is listed
+    // too, when it is not one of their own.
+    const list = others.slice();
+    if (here && !list.some((b) => b.id === here)) list.unshift(SESSION.building);
+    const admin = !!(SESSION && SESSION.superadmin);
+    const me = !!myId() || demoMode;
+    $("user-menu-wrap").hidden = !(signOut || both || admin || me);
     const who = whoAmI();
     const hash = gravatar.get(emailKey(who));
     const letters = initials(who.name || who.email);
@@ -2092,12 +2312,16 @@
     const mine = ownerView();
     const view = (as, label) => '<button type="button" class="user-item" role="menuitemradio" data-view-as="' + as +
       '" aria-checked="' + ((as === "owner") === mine) + '">' + TICK + label + "</button>";
+    const sep = '<div class="user-sep" role="separator"></div>';
     $("user-menu").innerHTML =
       // The name only: everyone knows their own email.
       (who.name || who.email ? '<div class="user-who"><div class="user-name">' + esc(who.name || who.email) + "</div></div>" : "") +
       (both ? view("board", "Board member") + view("owner", "Apartment owner") : "") +
-      (signOut ? '<div class="user-sep" role="separator"></div>' +
-        '<a class="user-item user-signout" role="menuitem" href="/cdn-cgi/access/logout">Sign out</a>' : "");
+      (list.length > 1 ? (both ? sep : "") + list.map((b) => '<button type="button" class="user-item" role="menuitemradio" data-building="' +
+        esc(b.id) + '" aria-checked="' + (b.id === here) + '">' + TICK + esc(b.name) + "</button>").join("") : "") +
+      (me ? sep + '<button type="button" class="user-item" role="menuitem" data-account>Your account</button>' : "") +
+      (admin ? (me ? "" : sep) + '<a class="user-item" role="menuitem" href="/admin" data-route>Admin</a>' : "") +
+      (signOut ? sep + '<button type="button" class="user-item user-signout" role="menuitem" data-signout>Sign out</button>' : "");
   }
   function userMenuOpen() { return !$("user-menu").hidden; }
   function closeUserMenu(refocus) {
@@ -2115,6 +2339,10 @@
   }
   $("user-btn").addEventListener("click", () => { if (userMenuOpen()) closeUserMenu(true); else openUserMenu(); });
   $("user-menu").addEventListener("click", (e) => {
+    const other = e.target.closest("[data-building]");
+    if (other) { closeUserMenu(true); openBuilding(other.dataset.building); return; }
+    if (e.target.closest("a[data-route]")) { closeUserMenu(false); return; }
+    if (e.target.closest("[data-account]")) { closeUserMenu(true); openMeModal(); return; }
     const b = e.target.closest("[data-view-as]");
     if (!b) return;
     closeUserMenu(true);
@@ -2354,7 +2582,7 @@
 
   /** Fetches the latest after something changed at Stripe or in the billing function. */
   async function refreshBilling() {
-    if (!ownerMode() && !demoMode) Object.assign(S, await getStore().loadBilling());
+    if (!ownerMode() && !demoMode && billingAvailable) Object.assign(S, await getStore().loadBilling());
     try { ME = await billingCall("me"); billingError = ""; } catch (e) { billingError = "Billing is not available. " + e.message; }
     renderBilling();
   }
@@ -2593,7 +2821,7 @@
     const row = (k, v) => "<div><dt>" + k + "</dt><dd>" + v + "</dd></div>";
     $("mine-invoice-title").textContent = "Invoice " + i.number;
     $("mine-invoice-body").innerHTML =
-      '<div class="print-only receipt-brand"><img src="/logo.svg" width="40" height="40" alt=""> 372 12th</div>' +
+      '<div class="print-only receipt-brand">' + esc(buildingName()) + "</div>" +
       '<dl class="receipt">' + row("For", esc(i.description)) + row("Apartment", esc(unitLabel(u) + (unitLabel(u) !== u.name ? ", " + u.name : ""))) +
         (i.issued_on ? row("Issued", esc(fmtDate(i.issued_on))) : "") + row("Due", esc(fmtDate(i.due_date))) +
         row("Amount", "<b>" + esc(fmtCents(i.amount_cents)) + "</b>") +
@@ -2636,7 +2864,7 @@
       return [paidOn(p), i ? i.number : "", i ? i.description : "", PAY_METHOD[p.method] || p.method, dollars(p.amount_cents),
         dollars(p.fee_cents), dollars(p.amount_cents + (p.fee_cents || 0)), PAYMENT_LABEL[p.status] || p.status, p.note || p.failure || ""];
     });
-    downloadCsv("372-12th-" + unitLabel(ME.unit).toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-payments.csv",
+    downloadCsv(buildingSlug() + "-" + unitLabel(ME.unit).toLowerCase().replace(/[^a-z0-9]+/g, "-") + "-payments.csv",
       ["Date", "Invoice", "For", "Method", "Amount", "Card fee", "Charged", "Status", "Note"], rows);
   }
 
@@ -2715,7 +2943,7 @@
       const m = ME.member_id && memberById(ME.member_id);
       if (m) { m.name = r.name; m.phone = r.phone; syncUnits(); }
       await refreshBilling();
-      if (m && !ownerMode()) renderAll();
+      if (m) renderAll();
       toast("Saved.");
       if ($("mp-save")) $("mp-save").focus();
     } catch (err) { billFail(err); if ($("mp-save")) $("mp-save").disabled = false; }
@@ -2961,7 +3189,7 @@
       return [paidDay(p), u ? unitLabel(u) : "", u ? u.name : "", i ? i.number : "", i ? i.description : "", PAY_METHOD[p.method] || p.method,
         dollars(p.amount_cents), dollars(p.fee_cents), PAYMENT_LABEL[p.status] || p.status, p.note || p.failure || ""];
     });
-    downloadCsv("372-12th-payments.csv", ["Date", "Apartment", "Owners", "Invoice", "For", "Method", "Amount", "Card fee", "Status", "Note"], rows);
+    downloadCsv(buildingSlug() + "-payments.csv", ["Date", "Apartment", "Owners", "Invoice", "For", "Method", "Amount", "Card fee", "Status", "Note"], rows);
   });
 
 
@@ -3024,11 +3252,15 @@
 
   function renderBilling() {
     renderUserMenu();
-    document.querySelectorAll('.tab[data-tab="billing"]').forEach((t) => { t.hidden = !billingAvailable; });
-    if (!billingAvailable) return;
+    // A resident who owns nothing has no Billing page.
+    const shut = !billingAvailable || (reader() && !ownerMode());
+    document.querySelectorAll('.tab[data-tab="billing"]').forEach((t) => { t.hidden = shut; });
+    if (shut) return;
     document.body.classList.toggle("is-manager", isManager());
     const mine = ownerView();
-    document.body.classList.toggle("owner-mode", mine);
+    // A board member looking at their own apartment sees it as an owner
+    // would have before owners had the rest of the site: alone on the page.
+    document.body.classList.toggle("owner-mode", mine && !reader());
     const missing = !ownerMode() && !S.billing ? "The billing tables are missing. Apply the migrations. See the README." : "";
     $("billing-note").textContent = billingError || missing;
     $("billing-note").hidden = !(billingError || missing);
@@ -3066,7 +3298,7 @@
     if (row.manager_task_id !== (S.billing.manager_task_id || null) &&
         !confirm("Change who manages billing? Every board member is emailed.")) return;
     try {
-      const patch = await getStore().update("billing", 1, row);
+      const patch = await getStore().update("billing", (S.billing && S.billing.id) || 1, row);
       Object.assign(S.billing, patch || row);
       toast("Saved.");
       await refreshBilling();
@@ -3414,8 +3646,8 @@
         fact("Amount due", esc(fmtCents(due)), st.label, st.badge === "high" ? "is-late" : "") + "</dl>" + actions + "</section>" +
       // The invoice itself, laid out like a printed one.
       '<article class="invoice-doc" aria-label="Invoice ' + esc(inv.number) + '">' +
-        '<header class="doc-head"><div class="doc-from"><img src="/logo.svg" width="44" height="44" alt=""><div><div class="doc-org">' +
-          esc(CFG.BUILDING_NAME || "372 12th") + '</div><div class="muted">Condominium board</div></div></div>' +
+        '<header class="doc-head"><div class="doc-from"><div><div class="doc-org">' +
+          esc(buildingName()) + "</div>" + (buildingAddress() ? '<div class="muted">' + esc(buildingAddress()) + "</div>" : "") + "</div></div>" +
           '<div class="doc-title"><div class="doc-word">Invoice</div><div class="muted">No. ' + esc(inv.number) + "</div></div></header>" +
         '<div class="doc-meta"><div><div class="doc-label">Bill to</div>' +
           String(u ? u.name : "").split(" / ").map((n) => "<div>" + esc(n) + "</div>").join("") +
@@ -3745,7 +3977,43 @@
     };
   }
 
+  // What a resident or an owner is emailed: a due notice for each
+  // responsibility they hold, and a reminder for each schedule row they
+  // are on. On means it will be sent, which takes the building's switch
+  // and the item's own.
+  function renderMyNotices() {
+    const ro = reader();
+    $("settings-form").hidden = ro;
+    $("my-notices").hidden = !ro;
+    if (!ro) return;
+    const s = S.settings || DEFAULT_SETTINGS;
+    const me = memberById(myId());
+    const onOff = (on) => '<span class="badge ' + (on ? "badge-done" : "badge-canceled") + '">' + (on ? "On" : "Off") + "</span>";
+    const tasks = myTasks().sort((a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999"));
+    const rows = mySlotPeople().map((p) => {
+      const slot = S.scheduleSlots.find((x) => x.id === p.slot_id);
+      const sc = slot && S.schedules.find((x) => x.id === slot.schedule_id);
+      return sc ? { p, slot, sc } : null;
+    }).filter(Boolean);
+    $("my-notices").innerHTML =
+      (me && me.email ? '<p class="sub">Sent to ' + esc(me.email) + "</p>" : "") +
+      (tasks.length ? '<h2 class="group-heading">Due notices</h2><div class="table-wrap"><table class="table"><thead><tr>' +
+        '<th scope="col">Responsibility</th><th scope="col">Due</th><th scope="col">Emails</th></tr></thead><tbody>' +
+        tasks.map((t) => '<tr class="row-plain" data-task="' + t.id + '"><td><div class="t-title">' + esc(t.title) + "</div></td>" +
+          '<td class="t-date">' + esc(isOngoing(t) ? "Ongoing" : t.due_date ? fmtDate(t.due_date) : "No date set") + "</td>" +
+          "<td>" + onOff(!!s.due_notices_enabled && !!t.send_reminders && !isOngoing(t) && !!t.due_date) + "</td></tr>").join("") +
+        "</tbody></table></div>" : "") +
+      (rows.length ? '<h2 class="group-heading">Schedule reminders</h2><div class="table-wrap"><table class="table"><thead><tr>' +
+        '<th scope="col">Schedule</th><th scope="col">Period</th><th scope="col">Sent</th><th scope="col">Emails</th></tr></thead><tbody>' +
+        rows.map((r) => '<tr class="row-plain"><td><div class="t-title">' + esc(r.sc.name) + "</div></td>" +
+          "<td>" + esc(slotPeriod(r.slot)) + "</td>" +
+          "<td>" + esc(remindLabel(r.sc).replace(/^Reminders /, "")) + "</td>" +
+          "<td>" + onOff(!!s.schedule_reminders_enabled && !r.p.muted && !!remindLabel(r.sc)) + "</td></tr>").join("") +
+        "</tbody></table></div>" : "");
+  }
+
   function renderSettings() {
+    renderMyNotices();
     const s = S.settings || DEFAULT_SETTINGS;
     $("sf-monthly").checked = !!s.reminders_enabled;
     $("sf-never").checked = !s.reminders_enabled;
@@ -3775,7 +4043,7 @@
     e.preventDefault();
     const row = settingsFromForm();
     try {
-      const patch = await getStore().update("settings", 1, row);
+      const patch = await getStore().update("settings", (S.settings && S.settings.id) || 1, row);
       Object.assign(S.settings, patch || row);
       renderSettings();
       toast("Saved.");
@@ -3866,7 +4134,7 @@
     callReminderFunction("force");
   });
 
-  const VIEWS = ["dashboard", "tasks", "vendors", "accounts", "billing", "board", "fixtures", "schedules", "notifications"];
+  const VIEWS = ["dashboard", "tasks", "vendors", "accounts", "billing", "board", "fixtures", "schedules", "notifications", "admin"];
 
   // The tabs appear twice, once in the top bar and once in the mobile
   // sidebar, so both copies are kept in step.
@@ -3879,16 +4147,24 @@
       else t.removeAttribute("aria-current");
     });
     VIEWS.forEach((v) => { $("view-" + v).hidden = v !== name; });
+    setPageTitle(name);
+    if (name === "admin") loadAdmin();
     // Keep the address in step so a tab can be linked to and reloaded.
     // The People tab is still "board" inside, its name before 2026-12-02.
     // The dashboard is plain "/".
-    const tag = name === "board" ? "people" : name !== "billing" ? name
+    const tag = name === "board" ? "people" : name === "admin" ? (adminTab === "buildings" ? "admin" : "admin/" + adminTab) : name !== "billing" ? name
       : ownerView() ? (mineTab === "invoices" ? "mine" : "mine/" + mineTab)
       : invoicePage ? "invoice/" + invoicePage
       : chargePage ? "charge/" + chargePage + (chargeEdit && chargePage !== "new" ? "/edit" : "")
       : unitPage ? "apartment/" + unitPage + (unitTab === "members" ? "" : "/" + unitTab)
       : billTab === "units" ? "billing" : "billing/" + billTab;
     setAddress(tag === "dashboard" ? "" : tag);
+  }
+
+  // The page's name, over its content. An owner's one page has none.
+  function setPageTitle(name) {
+    const tab = document.querySelector('.tab[data-tab="' + name + '"]');
+    $("page-title").textContent = ownerView() && !reader() && name === "billing" ? "" : tab ? tab.textContent : "";
   }
 
   // Links into the site, used by the emails. "/vendors" opens a tab, and
@@ -3922,8 +4198,16 @@
   }
   function route() {
     let [kind, id, sub] = decodeURIComponent(location.pathname.replace(/^\/+/, "")).split("/");
-    // An owner who is not on the board has only their apartment.
-    if (ownerMode() && kind !== "mine") kind = "mine";
+    // A superadmin with no building open has only the admin page, and
+    // nobody else has it at all.
+    if (adminOnly()) kind = "admin";
+    else if (kind === "admin" && !(SESSION && SESSION.superadmin)) kind = "";
+    // A resident or an owner has no accounts and none of the board's
+    // billing. An owner's billing is their own apartment.
+    if (reader()) {
+      if (["billing", "mine", "apartment", "charge", "invoice"].includes(kind)) kind = ownerMode() ? "mine" : "dashboard";
+      else if (kind === "accounts" || kind === "account" || (kind === "notifications" && !seesNotices())) kind = "dashboard";
+    }
     if (!kind) return;
     // "/board" was the People tab's address, and old links still use it.
     if (kind === "people") kind = "board";
@@ -3950,6 +4234,7 @@
     }
     if (kind === "billing") { unitPage = null; invoicePage = null; chargePage = null; renderBilling(); }
     if (kind === "billing" && id) setBillTab(id);
+    if (kind === "admin") { setAdminTab(id); showView("admin"); return; }
     if (VIEWS.includes(kind)) { showView(kind); return; }
     const r = ROUTES[kind];
     if (!r) return;
@@ -3957,7 +4242,7 @@
     showView(r[0]);
     if (rec) r[2](rec);
   }
-  const loaded = () => !!(S.tasks.length || S.members.length || ownerMode());
+  const loaded = () => !!(S.tasks.length || S.members.length || ownerMode() || adminOnly());
   // Setting a "#" fires popstate before hashchange, so popstate adopts it
   // first, and hashchange then finds nothing left to do.
   window.addEventListener("popstate", () => { adoptOldHash(); if (loaded()) route(); });
@@ -3983,7 +4268,7 @@
 
   // ---------------- mobile sidebar ----------------
   // Matches the breakpoint in style.css below which the tabs move into the menu.
-  const MENU_BELOW = 1280;
+  const MENU_BELOW = 1024;
   let sidebarTimer = null;
   function openSidebar() {
     clearTimeout(sidebarTimer);   // a close still animating must not hide it again
@@ -4008,7 +4293,7 @@
   document.querySelectorAll(".brand-home").forEach((a) =>
     a.addEventListener("click", (e) => {
       e.preventDefault();
-      showView(ownerView() ? "billing" : "dashboard");
+      showView(adminOnly() ? "admin" : ownerView() ? "billing" : "dashboard");
       closeSidebar();
       window.scrollTo(0, 0);
     }));
@@ -4054,6 +4339,7 @@
   $("btn-new-account").addEventListener("click", () => openAccountModal(null));
   $("btn-new-member").addEventListener("click", () => openMemberModal(null));
   $("btn-new-resident").addEventListener("click", () => openMemberModal(null, true));
+  $("btn-invite").addEventListener("click", openInviteModal);
   $("btn-new-role").addEventListener("click", () => openRoleModal(null));
   $("filter-toggle").addEventListener("click", () => {
     const open = $("filter-panel").hidden;
@@ -4072,28 +4358,568 @@
     $(id).addEventListener("input", renderTaskTable));
 
   // ------------------------------------------------------------------
+  // Signed out: the homepage, signing in, and the waitlist
+  // ------------------------------------------------------------------
+  const firstPath = () => decodeURIComponent(location.pathname.replace(/^\/+/, "")).split("/")[0];
+  const PUBLIC_PATHS = ["login", "request", "home"];
+  async function post(path, body) {
+    const resp = await fetch(path, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || "That did not work. Try again.");
+    return data;
+  }
+  function formMsg(id, text, isErr) {
+    const el = $(id);
+    el.textContent = text || "";
+    el.hidden = !text;
+    el.classList.toggle("err", !!isErr);
+  }
+  // The link in a sign-in email carries a one time token. It is taken out
+  // of the address at once and used only when the button is pressed, since
+  // mail scanners open links.
+  let linkToken = null;
+  function showPublic(which) {
+    document.body.classList.add("signed-out");
+    $("public").hidden = false;
+    $("pub-home").hidden = which !== "home";
+    $("pub-login").hidden = which !== "login";
+    $("pub-request").hidden = which !== "request";
+    $("pub-to-request").hidden = which !== "login";
+    $("pub-signin").hidden = which === "login";
+    document.title = (which === "request" ? "Request access | " : which === "login" ? "Sign in | " : "") + PRODUCT;
+    doneLoading();
+    if (which === "request") { $("rq-building").focus(); return; }
+    if (which !== "login") return;
+    const q = new URLSearchParams(location.search);
+    if (q.get("token_hash")) {
+      linkToken = q.get("token_hash");
+      try { history.replaceState(null, "", "/login"); } catch (e) { /* file:// */ }
+    }
+    loginStep(linkToken ? "link" : "email");
+  }
+  // Which signed out page an address is. Anything else is a link into the
+  // site, which needs the login.
+  const publicPage = () => ({ "": "home", home: "home", request: "request" }[firstPath()] || "login");
+  function loginStep(step) {
+    $("login-email-form").hidden = step !== "email";
+    $("login-code-form").hidden = step !== "code";
+    $("login-link-form").hidden = step !== "link";
+    formMsg("login-msg", "");
+    const focus = { email: "login-email", code: "login-code", link: "login-link" }[step];
+    $(focus).focus();
+  }
+  // After signing in, a link from an email lands where it pointed.
+  function signedIn() {
+    const at = firstPath();
+    if (PUBLIC_PATHS.includes(at) || at === "") location.href = "/";
+    else location.reload();
+  }
+  $("login-email-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const email = $("login-email").value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { formMsg("login-msg", "Enter your email address.", true); $("login-email").focus(); return; }
+    if (demoMode) { formMsg("login-msg", "Demo mode. Nothing is sent."); return; }
+    $("login-send").disabled = true;
+    try {
+      await post("/auth/start", { email });
+      $("login-sent").textContent = "If " + email + " is on a building, a code is on its way. It can take a minute.";
+      $("login-code").value = "";
+      loginStep("code");
+    } catch (err) { formMsg("login-msg", err.message, true); }
+    $("login-send").disabled = false;
+  });
+  $("login-code-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const code = $("login-code").value.replace(/\s+/g, "");
+    if (!/^\d{6,10}$/.test(code)) { formMsg("login-msg", "Enter the code from the email.", true); $("login-code").focus(); return; }
+    $("login-verify").disabled = true;
+    try { await post("/auth/verify", { email: $("login-email").value.trim(), code }); signedIn(); return; }
+    catch (err) { formMsg("login-msg", err.message, true); $("login-code").focus(); }
+    $("login-verify").disabled = false;
+  });
+  $("login-again").addEventListener("click", () => loginStep("email"));
+  $("login-link-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("login-link").disabled = true;
+    try { await post("/auth/verify", { token_hash: linkToken }); signedIn(); return; }
+    catch (err) { linkToken = null; loginStep("email"); formMsg("login-msg", err.message, true); }
+    $("login-link").disabled = false;
+  });
+  $("request-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const need = [["rq-building", "Enter the building's name or address."], ["rq-name", "Enter your name."]];
+    for (const [id, msg] of need) if (!$(id).value.trim()) { formMsg("rq-msg", msg, true); $(id).focus(); return; }
+    const email = $("rq-email").value.trim();
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { formMsg("rq-msg", "Enter your email address.", true); $("rq-email").focus(); return; }
+    $("rq-send").disabled = true;
+    try {
+      if (!demoMode) {
+        await post("/auth/request", { building: $("rq-building").value, address: $("rq-address").value, units: $("rq-units").value || null,
+          name: $("rq-name").value, email, note: $("rq-note").value, website: $("rq-website").value });
+      }
+      $("request-form").reset();
+      $("request-form").hidden = true;
+      formMsg("rq-msg", "Request received. " + email + " gets an email once the building is approved.");
+      $("rq-msg").focus();
+    } catch (err) { formMsg("rq-msg", err.message, true); }
+    $("rq-send").disabled = false;
+  });
+  $("rq-msg").tabIndex = -1;
+  // Moving between the homepage and Sign in without reloading.
+  $("public").addEventListener("click", (e) => {
+    const a = e.target.closest("a[data-pub]");
+    if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
+    e.preventDefault();
+    try { history.pushState(null, "", a.getAttribute("href")); } catch (err) { /* file:// */ }
+    showPublic(a.dataset.pub);
+    window.scrollTo(0, 0);
+  });
+  window.addEventListener("popstate", () => {
+    if (document.body.classList.contains("signed-out")) showPublic(publicPage());
+  });
+
+  // Signing out ends the session. While Cloudflare Access is still in
+  // front of the site, its session ends too.
+  async function signOut() {
+    if (demoMode) return;
+    try { await post("/auth/logout"); } catch (e) { /* the cookies may already be gone */ }
+    location.href = SESSION && SESSION.via === "access" ? "/cdn-cgi/access/logout" : "/";
+  }
+  document.addEventListener("click", (e) => { if (e.target.closest("[data-signout]")) signOut(); });
+  // Opening another building reloads the site, so nothing of the last one
+  // stays on the page.
+  async function openBuilding(id) {
+    if (demoMode) { toast("Demo mode has one building."); return; }
+    try { await post("/auth/building", { id }); location.href = "/"; }
+    catch (e) { fail(e); }
+  }
+
+  // ------------------------------------------------------------------
+  // Search: one box in the top bar that finds anything in the building
+  // ------------------------------------------------------------------
+  // Each result opens the record's own address, the same ones the emails
+  // link to, so route() does the opening. Passwords are never searched.
+  function searchItems() {
+    const out = [];
+    const add = (type, label, sub, path, more) => out.push({ type, label: String(label || ""), sub: sub || "", path,
+      text: [label, sub].concat(more || []).filter(Boolean).join(" ").toLowerCase() });
+    S.tasks.forEach((t) => add("Responsibility", t.title, [t.category, isOngoing(t) ? "Ongoing" : t.due_date ? "Due " + fmtDate(t.due_date) : ""].filter(Boolean).join(", "),
+      "task/" + t.id, [t.description, t.notes, STATUS_LABEL[t.status]]));
+    S.vendors.forEach((v) => add("Vendor", v.name, v.service, "vendor/" + v.id,
+      [v.notes, v.website].concat(S.contacts.filter((c) => c.vendor_id === v.id).map((c) => [c.name, c.label, c.email, c.phone].join(" ")))));
+    S.accounts.forEach((a) => add("Account", a.name, a.category, "account/" + a.id, [a.account_number, a.username, a.portal_url, a.notes]));
+    S.members.forEach((m) => add("Person", m.name, [apartment(m.apartment) ? "Apt " + apartment(m.apartment) : "", m.on_board === false ? "Resident" : ""].filter(Boolean).join(", "),
+      "member/" + m.id, [m.email, m.phone]));
+    S.roles.forEach((r) => { const m = r.member_id ? memberById(r.member_id) : null; add("Role", r.name, m ? m.name : "Vacant", "role/" + r.id); });
+    S.fixtures.forEach((f) => add("Fixture", f.name, [f.category, f.brand].filter(Boolean).join(", "), "fixture/" + f.id, [f.code, f.notes, f.location]));
+    S.schedules.forEach((sc) => add("Schedule", sc.name, "", "schedule/" + sc.id, [sc.description]));
+    if (billingAvailable && !reader()) {
+      S.units.forEach((u) => add("Apartment", unitLabel(u), unitLabel(u) !== u.name ? u.name : "", "apartment/" + u.id));
+      S.plans.forEach((p) => add("Recurring charge", p.name, "", "charge/" + p.id));
+      S.invoices.forEach((i) => { const u = unitById(i.unit_id); add("Invoice", "Invoice " + i.number, [i.description, u ? unitLabel(u) : ""].filter(Boolean).join(", "), "invoice/" + i.id, [u ? u.name : ""]); });
+    }
+    return out;
+  }
+  function searchFor(query) {
+    const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!words.length) return [];
+    const q = words.join(" ");
+    const rank = (it) => { const l = it.label.toLowerCase(); return l.startsWith(q) ? 0 : l.includes(q) ? 1 : 2; };
+    return searchItems().filter((it) => words.every((w) => it.text.includes(w)))
+      .sort((a, b) => rank(a) - rank(b) || a.label.localeCompare(b.label)).slice(0, 12);
+  }
+  let searchHits = [], searchAt = -1;
+  function closeSearch() {
+    $("search-results").hidden = true;
+    $("global-search").setAttribute("aria-expanded", "false");
+    $("global-search").removeAttribute("aria-activedescendant");
+    searchAt = -1;
+  }
+  function renderSearch() {
+    const q = $("global-search").value.trim();
+    if (!q) { closeSearch(); return; }
+    searchHits = searchFor(q);
+    searchAt = searchHits.length ? 0 : -1;
+    $("search-results").innerHTML = searchHits.length
+      ? searchHits.map((it, i) => '<div class="search-item' + (i === searchAt ? " is-active" : "") + '" role="option" id="search-hit-' + i +
+          '" aria-selected="' + (i === searchAt) + '" data-hit="' + i + '"><span class="search-text"><span class="search-label">' + esc(it.label) +
+          "</span>" + (it.sub ? '<span class="search-sub">' + esc(it.sub) + "</span>" : "") + '</span><span class="search-type">' + esc(it.type) + "</span></div>").join("")
+      : '<div class="search-none">Nothing found</div>';
+    $("search-results").hidden = false;
+    $("global-search").setAttribute("aria-expanded", "true");
+    if (searchAt >= 0) $("global-search").setAttribute("aria-activedescendant", "search-hit-" + searchAt);
+    else $("global-search").removeAttribute("aria-activedescendant");
+  }
+  function moveSearch(step) {
+    if (!searchHits.length) return;
+    searchAt = (searchAt + step + searchHits.length) % searchHits.length;
+    $("search-results").querySelectorAll(".search-item").forEach((el, i) => {
+      el.classList.toggle("is-active", i === searchAt);
+      el.setAttribute("aria-selected", String(i === searchAt));
+      if (i === searchAt) el.scrollIntoView({ block: "nearest" });
+    });
+    $("global-search").setAttribute("aria-activedescendant", "search-hit-" + searchAt);
+  }
+  function openSearchHit(i) {
+    const it = searchHits[i];
+    if (!it) return;
+    $("global-search").value = "";
+    closeSearch();
+    $("global-search").blur();
+    try { history.pushState(null, "", "/" + it.path); } catch (e) { /* file:// */ }
+    route();
+  }
+  $("global-search").addEventListener("input", renderSearch);
+  $("global-search").addEventListener("focus", renderSearch);
+  $("global-search").addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown") { e.preventDefault(); if ($("search-results").hidden) renderSearch(); else moveSearch(1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); moveSearch(-1); }
+    else if (e.key === "Enter") { e.preventDefault(); openSearchHit(searchAt); }
+    else if (e.key === "Escape" && !$("search-results").hidden) { e.stopPropagation(); closeSearch(); }
+  });
+  // A press, not a click, so the box does not lose focus first.
+  $("search-results").addEventListener("mousedown", (e) => {
+    const hit = e.target.closest("[data-hit]");
+    if (!hit) return;
+    e.preventDefault();
+    openSearchHit(Number(hit.dataset.hit));
+  });
+  document.addEventListener("click", (e) => { if (!$("search-wrap").contains(e.target)) closeSearch(); });
+  // "/" jumps to the search box from anywhere that is not a field.
+  document.addEventListener("keydown", (e) => {
+    if (e.key !== "/" || e.metaKey || e.ctrlKey || e.altKey) return;
+    const t = e.target;
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+    if (document.querySelector(".modal-backdrop:not([hidden])") || getComputedStyle($("search-wrap")).display === "none") return;
+    e.preventDefault();
+    $("global-search").focus();
+  });
+
+  // ------------------------------------------------------------------
+  // Admin: every building and the waitlist, for a superadmin
+  // ------------------------------------------------------------------
+  let ADMIN = null;
+  const ADMIN_TABS = ["buildings", "waitlist", "payments"];
+  let adminTab = "buildings";
+  // What the Payments tab shows: grouped by building or by apartment, or
+  // each payment, narrowed by building, apartment and year.
+  const adminPay = { view: "building", building: "", unit: "", year: "" };
+  async function adminCall(path, method, body) {
+    const resp = await fetch("/api/admin/" + path, { method: method || "GET",
+      headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || "The admin page returned " + resp.status + ".");
+    return data;
+  }
+  function demoAdmin() {
+    const pay = (u, building, id) => (p) => ({ id: p.id, created_at: p.created_at, amount_cents: p.amount_cents, fee_cents: p.fee_cents, method: p.method,
+      status: p.status, stripe_pi: null, building_id: id, building, unit_id: u.id, apartment: u.apartment, owners: u.name,
+      invoice_number: (S.invoices.find((i) => i.id === p.invoice_id) || {}).number || null, description: (S.invoices.find((i) => i.id === p.invoice_id) || {}).description || "" });
+    const payments = [];
+    S.units.forEach((u) => S.payments.filter((p) => p.unit_id === u.id).forEach((p) => payments.push(pay(u, buildingName(), "demo")(p))));
+    payments.push({ id: "demo-p", created_at: new Date().toISOString(), amount_cents: 25000, fee_cents: 0, method: "bank", status: "succeeded", stripe_pi: null,
+      building_id: "demo-2", building: "Sample House", unit_id: "demo-u", apartment: "3", owners: "Sample Neighbor", invoice_number: 2001, description: "Sample dues" });
+    return {
+      buildings: [
+        { id: "demo", name: buildingName(), address: "Sample Street", billing: true, paused: false, people: S.members.length,
+          board: S.members.filter((m) => m.on_board !== false).length, responsibilities: S.tasks.length, apartments: S.units.length },
+        { id: "demo-2", name: "Sample House", address: null, billing: false, paused: true, people: 3, board: 3, responsibilities: 12, apartments: 0 },
+      ],
+      requests: [
+        { id: "demo-r", building_name: "Sample Court", address: "Brooklyn, NY", units: 8, contact_name: "Sample Person",
+          email: "person@example.com", note: "", status: "pending", created_at: new Date().toISOString() },
+        { id: "demo-r2", building_name: "Sample Terrace", address: null, units: null, contact_name: "Sample Asker",
+          email: "asker@example.com", note: "", status: "declined", created_at: new Date(Date.now() - 864e5 * 20).toISOString(), decided_at: new Date(Date.now() - 864e5 * 19).toISOString() },
+      ],
+      payments,
+    };
+  }
+  async function loadAdmin() {
+    if (!(SESSION && SESSION.superadmin)) return;
+    if (demoMode) ADMIN = ADMIN || demoAdmin();
+    else {
+      try {
+        const o = await adminCall("overview");
+        ADMIN = Object.assign({ payments: ADMIN ? ADMIN.payments : null }, o);
+        if (adminTab === "payments") ADMIN.payments = (await adminCall("payments")).payments;
+      } catch (e) { fail(e); return; }
+    }
+    renderAdmin();
+  }
+  function setAdminTab(name, focus) {
+    adminTab = ADMIN_TABS.includes(name) ? name : "buildings";
+    ADMIN_TABS.forEach((t) => {
+      const on = t === adminTab;
+      $("admin-tab-" + t).setAttribute("aria-selected", String(on));
+      $("admin-tab-" + t).tabIndex = on ? 0 : -1;
+      $("admin-panel-" + t).hidden = !on;
+    });
+    if (focus) $("admin-tab-" + adminTab).focus();
+  }
+  function openAdminTab(name, focus) {
+    setAdminTab(name, focus);
+    showView("admin");
+  }
+  $("admin-tabs").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-admin-tab]");
+    if (b) openAdminTab(b.dataset.adminTab);
+  });
+  $("admin-tabs").addEventListener("keydown", (e) => {
+    if (!["ArrowRight", "ArrowLeft", "Home", "End"].includes(e.key)) return;
+    e.preventDefault();
+    const at = ADMIN_TABS.indexOf(adminTab), n = ADMIN_TABS.length;
+    openAdminTab(ADMIN_TABS[e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (at + (e.key === "ArrowRight" ? 1 : -1) + n) % n], true);
+  });
+  const pillOf = (text, on) => '<span class="badge ' + (on ? "badge-done" : "badge-canceled") + '">' + esc(text) + "</span>";
+  const dayOf = (iso) => fmtDate(ymd(new Date(iso)));
+  function renderAdmin() {
+    if (!ADMIN) return;
+    // Everyone who asked to join: those waiting first, then the newest.
+    const asked = ADMIN.requests.slice().sort((a, b) => (a.status === "pending" ? 0 : 1) - (b.status === "pending" ? 0 : 1) ||
+      String(b.created_at).localeCompare(String(a.created_at)));
+    const waiting = asked.filter((r) => r.status === "pending").length;
+    $("admin-tab-waitlist").textContent = waiting ? "Waitlist (" + waiting + ")" : "Waitlist";
+    $("request-tbody").innerHTML = asked.length ? asked.map((r) =>
+      '<tr class="row-plain"><td><div class="t-title">' + esc(r.building_name) + "</div>" +
+        (r.address ? '<div class="t-desc">' + esc(r.address) + "</div>" : "") +
+        (r.note ? '<div class="t-desc">' + esc(r.note) + "</div>" : "") + "</td>" +
+      "<td>" + esc(r.contact_name) + '<div class="t-desc">' + esc(r.email) + "</div></td>" +
+      '<td class="t-num">' + (r.units ? esc(r.units) : "") + "</td>" +
+      "<td>" + esc(dayOf(r.created_at)) + "</td>" +
+      (r.status === "pending"
+        ? '<td class="t-actions"><button type="button" class="btn btn-primary" data-admin="approve" data-id="' + esc(r.id) + '">Approve</button> ' +
+          '<button type="button" class="btn" data-admin="decline" data-id="' + esc(r.id) + '">Decline</button></td>'
+        : "<td>" + pillOf(r.status === "approved" ? "Approved" : "Declined", r.status === "approved") +
+          (r.decided_at ? '<div class="t-desc">' + esc(dayOf(r.decided_at)) + "</div>" : "") + "</td>") + "</tr>").join("")
+      : '<tr class="row-plain"><td colspan="5" class="muted">Nobody has asked to join yet.</td></tr>';
+    const here = SESSION.building ? SESSION.building.id : null;
+    $("building-tbody").innerHTML = ADMIN.buildings.map((b) =>
+      '<tr class="row-plain"><td><div class="t-title">' + esc(b.name) + (b.id === here ? ' <span class="muted">(open)</span>' : "") + "</div>" +
+        (b.address ? '<div class="t-desc">' + esc(b.address) + "</div>" : "") + "</td>" +
+      '<td class="t-num">' + esc(b.people) + "</td>" +
+      '<td class="t-num">' + esc(b.responsibilities) + "</td>" +
+      '<td class="t-num">' + esc(b.apartments) + "</td>" +
+      "<td>" + pillOf(b.billing ? "On" : "Off", b.billing) + "</td>" +
+      "<td>" + pillOf(b.paused ? "Paused" : "Active", !b.paused) + "</td>" +
+      '<td class="t-actions"><button type="button" class="btn" data-admin="open" data-id="' + esc(b.id) + '">View as admin</button> ' +
+        '<button type="button" class="btn" data-admin="billing" data-id="' + esc(b.id) + '">' + (b.billing ? "Billing off" : "Billing on") + "</button> " +
+        '<button type="button" class="btn" data-admin="pause" data-id="' + esc(b.id) + '">' + (b.paused ? "Resume" : "Pause") + "</button></td></tr>").join("");
+    renderAdminPayments();
+  }
+
+  // Money through the site. "Processed" is what Stripe collected, by bank
+  // or card. A payment a board recorded itself never passed through, so it
+  // is counted apart.
+  const aptOf = (p) => (apartment(p.apartment) ? "Apt " + apartment(p.apartment) : p.owners || "");
+  function renderAdminPayments() {
+    const all = (ADMIN && ADMIN.payments) || [];
+    const fill = (id, first, options, value) => {
+      $(id).innerHTML = '<option value="">' + first + "</option>" + options.map(([v, label]) => '<option value="' + esc(v) + '">' + esc(label) + "</option>").join("");
+      $(id).value = options.some(([v]) => v === value) ? value : "";
+      return $(id).value;
+    };
+    const uniq = (rows, key, label) => [...new Map(rows.map((p) => [p[key], label(p)])).entries()].filter(([v]) => v)
+      .sort((a, b) => String(a[1]).localeCompare(String(b[1]), undefined, { numeric: true }));
+    adminPay.building = fill("ap-building", "All buildings", uniq(all, "building_id", (p) => p.building), adminPay.building);
+    const inBuilding = all.filter((p) => !adminPay.building || p.building_id === adminPay.building);
+    adminPay.unit = fill("ap-unit", "All apartments", uniq(inBuilding, "unit_id", (p) => (adminPay.building ? "" : p.building + ", ") + aptOf(p)), adminPay.unit);
+    adminPay.year = fill("ap-year", "All years", [...new Set(all.map((p) => String(p.created_at).slice(0, 4)))].sort().reverse().map((y) => [y, y]), adminPay.year);
+    $("ap-view").value = adminPay.view;
+
+    const rows = inBuilding.filter((p) => (!adminPay.unit || p.unit_id === adminPay.unit) && (!adminPay.year || String(p.created_at).slice(0, 4) === adminPay.year));
+    const paid = rows.filter((p) => p.status === "succeeded");
+    const sum = (list, f) => list.reduce((n, p) => n + (f(p) ? p.amount_cents : 0), 0);
+    const through = (p) => p.method === "bank" || p.method === "card";
+    const stat = (num, lbl) => '<div class="stat"><div class="num">' + esc(num) + '</div><div class="lbl">' + esc(lbl) + "</div></div>";
+    $("admin-pay-stats").innerHTML = stat(fmtCents(sum(paid, through)), "Processed") + stat(fmtCents(sum(paid, (p) => p.method === "bank")), "By bank") +
+      stat(fmtCents(sum(paid, (p) => p.method === "card")), "By card") + stat(fmtCents(sum(paid, (p) => p.method === "manual")), "Recorded by the board");
+
+    const th = (label, num) => '<th scope="col"' + (num ? ' class="t-num"' : "") + ">" + label + "</th>";
+    const num = (v) => '<td class="t-num">' + esc(v) + "</td>";
+    let head, body;
+    if (adminPay.view === "payment") {
+      head = th("Date") + th("Building") + th("Apartment") + th("For") + th("Method") + th("Amount", true) + th("Status");
+      body = rows.map((p) => '<tr class="row-plain"><td class="t-date">' + esc(dayOf(p.created_at)) + "</td><td>" + esc(p.building) + "</td>" +
+        "<td>" + esc(aptOf(p)) + (p.owners && aptOf(p) !== p.owners ? '<div class="t-desc">' + esc(p.owners) + "</div>" : "") + "</td>" +
+        "<td>" + (p.invoice_number ? "Invoice " + esc(p.invoice_number) : "") + (p.description ? '<div class="t-desc">' + esc(p.description) + "</div>" : "") + "</td>" +
+        "<td>" + esc(PAY_METHOD[p.method] || p.method) + "</td>" + num(fmtCents(p.amount_cents)) +
+        "<td>" + pillOf(PAYMENT_LABEL[p.status] || p.status, p.status === "succeeded") + "</td></tr>");
+    } else {
+      // One row per building, or per apartment, of the payments that went through.
+      const byUnit = adminPay.view === "unit";
+      const groups = new Map();
+      paid.forEach((p) => {
+        const key = byUnit ? p.unit_id : p.building_id;
+        const g = groups.get(key) || { p, count: 0, through: 0, hand: 0 };
+        g.count++;
+        if (through(p)) g.through += p.amount_cents; else g.hand += p.amount_cents;
+        groups.set(key, g);
+      });
+      head = th("Building") + (byUnit ? th("Apartment") : "") + th("Payments", true) + th("Processed", true) + th("Recorded by the board", true);
+      body = [...groups.values()].sort((a, b) => b.through + b.hand - (a.through + a.hand)).map((g) =>
+        '<tr class="row-plain" tabindex="0" data-pay-building="' + esc(g.p.building_id) + '"' + (byUnit ? ' data-pay-unit="' + esc(g.p.unit_id) + '"' : "") + ">" +
+        '<td><div class="t-title">' + esc(g.p.building) + "</div></td>" +
+        (byUnit ? "<td>" + esc(aptOf(g.p)) + (g.p.owners && aptOf(g.p) !== g.p.owners ? '<div class="t-desc">' + esc(g.p.owners) + "</div>" : "") + "</td>" : "") +
+        num(g.count) + num(fmtCents(g.through)) + num(fmtCents(g.hand)) + "</tr>");
+    }
+    $("admin-pay-head").innerHTML = "<tr>" + head + "</tr>";
+    $("admin-pay-tbody").innerHTML = body.length ? body.join("")
+      : '<tr class="row-plain"><td colspan="7" class="muted">' + (ADMIN && ADMIN.payments ? "No payments." : "Loading") + "</td></tr>";
+  }
+  [["ap-view", "view"], ["ap-building", "building"], ["ap-unit", "unit"], ["ap-year", "year"]].forEach(([id, key]) =>
+    $(id).addEventListener("change", () => {
+      adminPay[key] = $(id).value;
+      if (key === "building") adminPay.unit = "";
+      renderAdminPayments();
+    }));
+  // A building's row opens its apartments, and an apartment's row its payments.
+  function drillPayments(e) {
+    const tr = e.target.closest("tr[data-pay-building]");
+    if (!tr || (e.type === "keydown" && e.key !== "Enter")) return;
+    adminPay.building = tr.dataset.payBuilding;
+    adminPay.unit = tr.dataset.payUnit || "";
+    adminPay.view = tr.dataset.payUnit ? "payment" : "unit";
+    renderAdminPayments();
+  }
+  $("admin-pay-tbody").addEventListener("click", drillPayments);
+  $("admin-pay-tbody").addEventListener("keydown", drillPayments);
+
+  $("view-admin").addEventListener("click", async (e) => {
+    const btn = e.target.closest("[data-admin]");
+    if (!btn || !ADMIN) return;
+    const id = btn.dataset.id, what = btn.dataset.admin;
+    const b = ADMIN.buildings.find((x) => x.id === id), r = ADMIN.requests.find((x) => x.id === id);
+    if (what === "open") { openBuilding(id); return; }
+    btn.disabled = true;
+    try {
+      if (what === "approve" || what === "decline") {
+        const approve = what === "approve";
+        if (!approve && !confirm("Decline " + r.building_name + "?")) { btn.disabled = false; return; }
+        if (demoMode) {
+          Object.assign(r, { status: approve ? "approved" : "declined", decided_at: new Date().toISOString() });
+          if (approve) ADMIN.buildings.push({ id: uidLocal(), name: r.building_name, address: r.address, billing: false, paused: false, people: 1, board: 1, responsibilities: 0, apartments: 0 });
+          toast(approve ? "Approved." : "Declined.");
+        } else {
+          const out = await adminCall("requests/" + id, "POST", { approve });
+          toast(!approve ? "Declined." : out.emailed ? "Approved. " + r.email + " was emailed." : "Approved, but the email to " + r.email + " could not be sent.", approve && !out.emailed);
+        }
+      } else if (b) {
+        const patch = what === "billing" ? { billing: !b.billing } : { paused: !b.paused };
+        // Every building's payments run through one Stripe account for now.
+        if (patch.billing && !confirm("Turn billing on for " + b.name + "? Its payments go to the Stripe account the billing function is set up with.")) { btn.disabled = false; return; }
+        if (patch.paused && !confirm("Pause " + b.name + "? Nobody there can sign in to it, and its emails stop.")) { btn.disabled = false; return; }
+        if (demoMode) Object.assign(b, patch);
+        else await adminCall("buildings/" + id, "PATCH", patch);
+        toast("Saved.");
+      }
+      if (demoMode) renderAdmin(); else await loadAdmin();
+    } catch (err) { fail(err); btn.disabled = false; }
+  });
+  const uidLocal = () => crypto.randomUUID();
+  $("btn-new-building").addEventListener("click", () => {
+    $("building-form").reset();
+    openModal("building-modal");
+    $("bf-name").focus();
+  });
+  $("building-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("bf-name").value.trim(), email = $("bf-member-email").value.trim();
+    if (!name) { toast("Enter the building's name.", true); $("bf-name").focus(); return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) { toast("Enter the first board member's email.", true); $("bf-member-email").focus(); return; }
+    $("bf-save").disabled = true;
+    try {
+      if (demoMode) {
+        ADMIN.buildings.push({ id: uidLocal(), name, address: $("bf-address").value.trim() || null, billing: false, paused: false, people: 1, board: 1, responsibilities: 0, apartments: 0 });
+        toast("Added.");
+        renderAdmin();
+      } else {
+        const out = await adminCall("buildings", "POST", { name, address: $("bf-address").value, member_name: $("bf-member-name").value, member_email: email });
+        toast(out.emailed ? "Added. " + email + " was emailed." : "Added, but the email to " + email + " could not be sent.", !out.emailed);
+        await loadAdmin();
+      }
+      closeModal("building-modal");
+    } catch (err) { fail(err); }
+    $("bf-save").disabled = false;
+  });
+
+  // ------------------------------------------------------------------
   // Boot
   // ------------------------------------------------------------------
+  // The names and links that depend on who is signed in and which building
+  // is open.
+  function applySession() {
+    const name = buildingName();
+    document.querySelectorAll("[data-building-name]").forEach((el) => { el.textContent = SESSION && SESSION.building ? name : PRODUCT; });
+    document.title = SESSION && SESSION.building ? name + " | " + PRODUCT : PRODUCT;
+    const admin = !!(SESSION && SESSION.superadmin);
+    document.querySelectorAll(".tab-admin").forEach((t) => { t.hidden = !admin; });
+    document.querySelectorAll(".signout").forEach((a) => { a.hidden = demoMode; });
+    // A superadmin inside a building that is not their own is told so.
+    const guest = admin && SESSION.building && !(SESSION.buildings || []).some((b) => b.id === SESSION.building.id) && !demoMode;
+    $("admin-banner").hidden = !guest;
+    if (guest) $("admin-banner").innerHTML = "Viewing <strong>" + esc(name) + '</strong> as its admin. Stored passwords stay hidden. <a href="/admin" data-route>Back to Admin</a>';
+    renderUserMenu();
+  }
+  // Signed in, but with nothing to open.
+  function showNone(message) {
+    document.body.classList.add("owner-mode");
+    VIEWS.forEach((v) => { $("view-" + v).hidden = true; });
+    $("view-none").hidden = false;
+    $("none-msg").textContent = message;
+    doneLoading();
+  }
+
   async function start() {
     $("demo-banner").hidden = !demoMode;
     adoptOldHash();
+    if (demoMode) {
+      // Demo mode has no login. /home, /login and /request show the signed out pages.
+      // "?as=owner" and "?as=resident" show what someone off the board sees.
+      const as = new URLSearchParams(location.search).get("as");
+      const off = as === "owner" || as === "resident";
+      SESSION = { email: "", via: "demo", superadmin: !off, buildings: [],
+        building: { id: "demo", name: CFG.BUILDING_NAME || "Sample Building", billing: true, paused: false },
+        role: { board: !off, reader: off, owner: as === "owner" } };
+      if (PUBLIC_PATHS.includes(firstPath())) { showPublic(publicPage()); return; }
+    } else {
+      let resp = null, me = null;
+      try {
+        resp = await fetch("/auth/me", { headers: { Accept: "application/json" } });
+        me = await resp.json().catch(() => null);
+      } catch (e) { /* handled below */ }
+      // Nobody is signed in. A link into the site, such as one from an
+      // email, asks for the login and keeps its address for afterwards.
+      if (resp && resp.status === 401) { showPublic(publicPage()); return; }
+      if (!resp || !resp.ok || !me) {
+        showNone("The site could not check who is signed in. " + ((me && me.error) || "Try again in a minute."));
+        return;
+      }
+      SESSION = me;
+      if (PUBLIC_PATHS.includes(firstPath())) setAddress("");
+    }
+    applySession();
+    const role = SESSION.role || {};
+    if (!SESSION.building || (!role.board && !role.reader)) {
+      if (SESSION.superadmin) {
+        adminOnlyMode = true;
+        document.body.classList.add("admin-only");
+        showView("admin");
+        doneLoading();
+        return;
+      }
+      showNone(role.reason || SESSION.email + " is not on any building. Ask a board member of your building to add this email on the People tab.");
+      return;
+    }
+    billingAvailable = demoMode || !!SESSION.building.billing;
+    secretsAvailable = demoMode || !!SESSION.secrets;
     const back = stripeReturn();
     try {
-      // The billing function says who this is. An owner who is not on the
-      // board gets their apartment's billing and none of the board's data,
-      // which the proxy would refuse them anyway.
-      if (billingAvailable && !demoMode) {
+      // The billing function says who this is to billing: the board, or
+      // the owner of one apartment. A resident tied to no apartment has
+      // no billing, and the proxy would refuse the question.
+      if (billingAvailable && !demoMode && (role.board || role.owner)) {
         try { ME = await billingCall("me"); }
         catch (e) { billingError = "Billing is not available. " + e.message; }
-        if (ownerMode()) {
-          document.body.classList.add("owner-mode");
-          await hashEmails();
-          renderBilling();
-          route();
-          doneLoading();
-          await finishReturn(back);
-          return;
-        }
       }
       S = await getStore().load();
       S.accounts = S.accounts || [];
@@ -4110,45 +4936,36 @@
       S.billing = S.billing || null;
       syncUnits();
       if (demoMode) {
-        ME = demoMe();
-        if (ownerMode()) document.body.classList.add("owner-mode");
+        // The sample resident is on a schedule, and the sample owner holds
+        // a role, so each has something of their own to see.
+        const who = role.reader && !role.owner ? S.members.find((m) => m.on_board === false) : S.members[0];
+        role.member_id = who.id;
+        ME = role.reader && !role.owner ? null : demoMe();
+        // As on the real site, the accounts stay with the board.
+        if (role.reader) { S.accounts = []; S.secrets = []; S.links = S.links.filter((l) => !l.account_id); }
       }
       await hashEmails();
       renderFilterOptions();
       renderAll();
+      setPageTitle(currentView);
       route();
       doneLoading();
       await finishReturn(back);
     } catch (e) {
-      // Behind Access, a person whose role could not be found may be an
-      // owner, so they get no board tabs, only the error.
-      if (!ME && CFG.USE_PROXY) document.body.classList.add("owner-mode");
       doneLoading();
       fail(e);
       renderSettings();
       $("stats").innerHTML = '<div class="stat" style="grid-column:1/-1"><div class="lbl">' +
-        "Could not load the data. Check the Supabase address and key in config.js, and make sure the " +
-        "migrations have been applied. See the README. Error: " + esc(e.message) + "</div></div>";
+        "Could not load the data. Make sure the migrations have been applied. See the README. Error: " +
+        esc(e.message) + "</div></div>";
     }
   }
 
-  // The page starts with "is-loading" on the body, which hides the tabs and
+  // The page starts with "is-loading" on the body, which hides the menu and
   // every view behind a Loading line until start() knows who this is and
-  // has drawn the right page, so an owner never sees the board's tabs.
+  // has drawn the right page, so an owner never sees the board's tabs and
+  // nobody signed out sees the app.
   function doneLoading() { document.body.classList.remove("is-loading"); }
 
-  function boot() {
-    const name = CFG.BUILDING_NAME || "372 12th";
-    // Signing out ends the Cloudflare Access session, so the link only
-    // shows where Access is in front of the site.
-    document.querySelectorAll(".signout").forEach((a) => { a.hidden = !CFG.USE_PROXY; });
-    // Drawn before anything loads, so Sign out is there even when the load
-    // is refused, which is when someone needs it to switch logins.
-    renderUserMenu();
-    $("brand-name").textContent = name;
-    $("sidebar-brand").textContent = name;
-    document.title = name;
-    start();
-  }
-  boot();
+  start();
 })();

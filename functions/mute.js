@@ -1,16 +1,16 @@
-// 372 12th board tracker. The "stop these reminders" page.
+// Self-Managed Building. The "stop these reminders" page.
 //
 // Every due notice and schedule reminder links here with a mute token. The
-// page is outside Cloudflare Access, since residents have no login, so the
-// token is what allows the change. It turns one thing off:
+// page needs no login, since residents have none, so the token is what
+// allows the change. It turns one thing off:
 //   a responsibility's send_reminders, or
 //   one person's reminders on one schedule row.
 // Opening the link only shows a button, because mail scanners open links on
 // their own. Mail apps that offer one click unsubscribe POST straight here.
 //
 // Environment variables: SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY, the same
-// as the proxy. /mute/logo.png, a copy of apple-touch-icon.png, sits under the
-// same Access bypass and is also the logo in every email.
+// as the proxy. /mute/logo.png, a copy of apple-touch-icon.png, is also the
+// logo in every email.
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -88,7 +88,7 @@ button { min-height: 44px; padding: 10px 18px; font: inherit; font-weight: 600; 
 button:focus-visible { outline: 3px solid #16389f; outline-offset: 2px; }
 </style>
 </head>
-<body><main><img src="/mute/logo.png" width="48" height="48" alt="372 12th"><div class="card">${body}</div></main></body>
+<body><main><img src="/mute/logo.png" width="48" height="48" alt="Self-Managed Building"><div class="card">${body}</div></main></body>
 </html>`, { status, headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
