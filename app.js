@@ -524,9 +524,10 @@
   // A short list on Home of what someone new has to do, by role, that ticks
   // itself off from the data: the board's setup of the building, an owner's
   // bank and autopay, and for anyone the pages that are theirs. Evan asked
-  // for it on 2026-12-11. Hide puts it away in this browser, and the account
-  // menu brings it back while anything is left. Once everything is done it
-  // goes away by itself.
+  // for it on 2026-12-11. Hide puts it away in this browser. Once everything
+  // is done it goes away by itself. Getting started in the account menu
+  // restarts it: the pages to look at count again, and it stays up, ticked
+  // or not, until Hide.
   function guideKey() {
     return "smb-guide:" + ((SESSION && SESSION.building && SESSION.building.id) || "demo") + ":" + (myId() || "me");
   }
@@ -574,11 +575,11 @@
     }
     return steps;
   }
-  function guideLeft() { return guideSteps().some((x) => !x.done); }
   function renderGuide() {
     const steps = guideSteps();
     const done = steps.filter((x) => x.done).length;
-    $("guide").hidden = !steps.length || done === steps.length || !!guideState().hidden;
+    const st = guideState();
+    $("guide").hidden = !steps.length || !!st.hidden || (done === steps.length && !st.restarted);
     if ($("guide").hidden) return;
     $("guide-count").textContent = done + " of " + steps.length + " done";
     $("guide-list").innerHTML = steps.map((x, i) =>
@@ -596,9 +597,10 @@
     route();
   });
   $("guide-hide").addEventListener("click", () => {
-    guideSave(Object.assign(guideState(), { hidden: true }));
+    const st = guideState();
+    delete st.restarted;
+    guideSave(Object.assign(st, { hidden: true }));
     renderGuide();
-    renderUserMenu();
     toast("Getting started is in the account menu.");
   });
 
@@ -2417,7 +2419,7 @@
       (list.length > 1 ? list.map((b) => '<button type="button" class="user-item" role="menuitemradio" data-building="' +
         esc(b.id) + '" aria-checked="' + (b.id === here) + '">' + TICK + esc(b.name) + "</button>").join("") : "") +
       (me ? sep + '<button type="button" class="user-item" role="menuitem" data-account>Your account</button>' : "") +
-      (S && guideState().hidden && guideLeft() ? (me ? "" : sep) + '<button type="button" class="user-item" role="menuitem" data-guide>Getting started</button>' : "") +
+      (guideSteps().length ? (me ? "" : sep) + '<button type="button" class="user-item" role="menuitem" data-guide>Getting started</button>' : "") +
       (admin ? (me ? "" : sep) + '<a class="user-item" role="menuitem" href="/admin" data-route>Admin</a>' : "") +
       (signOut ? sep + '<button type="button" class="user-item user-signout" role="menuitem" data-signout>Sign out</button>' : "");
   }
@@ -2443,10 +2445,9 @@
     if (e.target.closest("[data-account]")) { closeUserMenu(true); openMeModal(); }
     if (e.target.closest("[data-guide]")) {
       closeUserMenu(false);
-      const st = guideState();
-      delete st.hidden;
-      guideSave(st);
-      renderUserMenu();
+      // Start again: shown even when everything is done, and the pages to
+      // look at count only once looked at again.
+      guideSave({ restarted: true });
       showView("dashboard");
       $("guide-h").setAttribute("tabindex", "-1");
       $("guide-h").focus();

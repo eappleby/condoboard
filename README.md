@@ -79,7 +79,8 @@ sample data and nothing is saved.
   do, for their role: the board's setup of the building, an owner's bank
   account and autopay, and the pages that are a resident's own. Each step
   ticks itself off once it is done, and has a button to the page where it
-  is done. Hide puts it in the account menu until everything is done.
+  is done. Hide puts it away, and Getting started in the account menu
+  restarts it.
 * **Home.** Five figures in one strip across the top, including the
   expected annual cost: each repeating item counted as often as it comes
   round in a year, plus one time items that are overdue or due within the

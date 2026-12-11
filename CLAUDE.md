@@ -864,9 +864,11 @@ from the data rather than by the person:
   autopay, from `ME.unit`.
 
 Each step left has a button to the page where it is done, or Your account.
-It disappears once every step is done. Hide puts it away, and while
-anything is left the account menu has Getting started to bring it back.
-Both live in localStorage under the building and the person, so they are
+It disappears once every step is done, and Hide puts it away. Getting
+started in the account menu, there for anyone with steps, restarts it, as
+Evan asked: it opens Home with the list up, ticked or not, until Hide, and
+the pages to look at count again. What the data says is done stays done.
+The state lives in localStorage under the building and the person, so it is
 per browser, which is enough for a list that ticks itself off anyway.
 A new kind of setup worth guiding goes in `guideSteps()` with a test of the
 data that says it is done.
