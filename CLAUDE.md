@@ -363,6 +363,47 @@ reinterpretation:
 * No recording or matching payments by hand as the normal path. He turned
   down Zelle for that reason. Record payment exists for the odd check.
 
+**Stripe Connect.** Asked for by Evan on 2026-12-09 and started on
+2026-12-11: each building's money goes to its own Stripe account, and the
+platform, On The Vine Media, LLC's account, only connects them. Charges are
+direct charges on the building's account, made with `STRIPE_PLATFORM_KEY`
+and the `Stripe-Account` header, so customers, banks, mandates and payouts
+live in the building's account. `stripeFor()` picks the calls for a
+building: its connected account when `stripe_connected`, else
+`STRIPE_SECRET_KEY` when `stripe_legacy`, which the migration set for 372
+12th only, else none, and every Stripe call then fails with "Connect the
+building's Stripe account on Billing, Settings first." `canCharge()` keeps
+the hourly run to buildings that can take payments.
+Connecting is Stripe's OAuth, which Stripe no longer recommends for new
+platforms but which is the only way to connect an account that already
+exists, as 372's does, and it lets someone open a new account in the same
+flow. `/connect` returns the authorize address, with a `state` that is a
+time and an HMAC over the time, building and email, keyed by the platform
+key, so a code only finishes a connection started by the same banking
+holder in the same building within the hour. Stripe sends the board back to
+`/billing?code=…&state=…`, `stripeReturn()` takes them out of the address,
+and `finishReturn()` posts them to `/connected`. That refuses an account
+already on another building, and, while any apartment has a saved Stripe
+customer, an account other than the one the customers are in: the
+building's earlier `stripe_account`, or for 372 the account
+`STRIPE_SECRET_KEY` belongs to. A refused account is deauthorized again.
+Only the banking holder on the building's own People tab may connect or
+disconnect, never the platform admin looking in. Every board member is
+emailed when an account is connected or disconnected, since it decides
+where the money goes. A disconnect, from Billing, Settings or from Stripe's
+side through `account.application.deauthorized`, keeps `stripe_account` so
+the same account can be connected again.
+The webhook checks the signature against `STRIPE_CONNECT_WEBHOOK_SECRET`
+first, and finds the building by the event's `account`. Failing that it
+checks `STRIPE_WEBHOOK_SECRET`, 372's own endpoint, and finds the building
+among `stripe_legacy` buildings only. Both carry the same event ids, and
+`billing_events` drops a repeat.
+`buildings.fee_percent` and `fee_fixed_cents` are the platform's fee,
+set by the superadmin with Fee on the Admin page and sent as
+`application_fee_amount` by `platformFee()`, only on a connected account
+and never the whole payment. It comes out of what the building receives.
+The card gross up does not include it. Both are zero until Evan decides.
+
 **Tables.** `billing_units` is one row per apartment, with Stripe's
 customer id and the linked bank as `pm_id`, `pm_label` and `pm_mandate`.
 `bankLabel()` in the billing function writes `pm_label` as the bank's name
@@ -806,6 +847,30 @@ script run with `node --experimental-strip-types`.
 
 ## Home
 
+**Getting started** sits above everything on Home, asked for by Evan on
+2026-12-11 for all four kinds of person. It is a checklist, his choice over
+a guided tour, and `guideSteps()` builds it by role, each step ticked off
+from the data rather than by the person:
+
+* Anyone on People: a phone number on their own row.
+* The board: a role with a holder, someone else on People invited or signed
+  in, a responsibility, a vendor, any kind of email switched on, and with
+  billing on, a banking holder, a connected Stripe account (or 372's own
+  key) and an apartment.
+* A resident or an owner: the Responsibilities page when they hold one,
+  Schedules when they are on one, and People, each done once opened.
+  `showView()` records the pages opened through `guideSeen()`.
+* Anyone tied to an apartment while billing is on: a linked bank and
+  autopay, from `ME.unit`.
+
+Each step left has a button to the page where it is done, or Your account.
+It disappears once every step is done. Hide puts it away, and while
+anything is left the account menu has Getting started to bring it back.
+Both live in localStorage under the building and the person, so they are
+per browser, which is enough for a list that ticks itself off anyway.
+A new kind of setup worth guiding goes in `guideSteps()` with a test of the
+data that says it is done.
+
 Home is figures and tables, since Evan found the cards hard to follow on
 2026-12-09. `#stats` is one strip of five figures, label over number,
 divided by hairlines: the `.stats` rules at the end of `style.css` draw it
@@ -870,12 +935,18 @@ mode so it takes no room unless Cloudflare asks the person something.
 good once. The code step and the emailed link need no check.
 
 Signed out, the site is three pages drawn by `showPublic()`: the homepage
-at `/`, which is one line, a Request access button and
-`home-dashboard.png`, then `/login` and `/request`. Any other address is a
-link into the site, so it shows the login and keeps its place for
-afterwards. `tests/home-picture.mjs` makes the picture from the demo's
-Home page with the sample names swapped for ordinary ones. Run it again
-when Home's look changes. In demo mode `/home`, `/login` and `/request`
+at `/`, then `/login` and `/request`. The homepage is one line, a Request
+access button and `home-dashboard.png`, then four `.pub-feature` sections,
+each a heading, one sentence and a picture from `pictures/`, the picture
+side alternating and stacking under the text on a phone, then Request
+access again. Evan asked for the sections on 2026-12-11. The sentences
+describe only what the site does today. Any other address is a link into
+the site, so it shows the login and keeps its place for afterwards.
+`tests/home-pictures.mjs` makes all five pictures from demo mode, swapping
+the sample names in `app.js` for ordinary ones before the page runs so
+names, first names and initials agree, and hiding Getting started. Run it
+again when the look of Home, Responsibilities, Billing, Schedules or People
+changes, and add a name to its list when the demo data gains one. In demo mode `/home`, `/login` and `/request`
 show these pages, and `/admin` shows the Admin page with sample buildings.
 `terms.html` and `privacy.html` are plain pages at `/terms` and `/privacy`,
 linked from the signed out pages' footer and under the Request access
@@ -888,7 +959,7 @@ Their prose is one paragraph to a line, by Evan's rule for HTML.
 
 The Admin page has three tabs, `/admin`, `/admin/waitlist` and
 `/admin/payments`, through `setAdminTab()`. Buildings has View as admin,
-which is `openBuilding()`, with Billing on or off and Pause. Waitlist lists
+which is `openBuilding()`, with Billing on or off, Fee and Pause. Billing on asks nothing, since a building takes no payment until it connects its own Stripe account. The Stripe column names the connected account, or says Own key for 372 12th before it connects. Waitlist lists
 every request, the waiting ones first. Payments comes from
 `smb_admin_payments()`, fetched when its tab first opens, and
 `renderAdminPayments()` totals what was paid and shows it by building, by

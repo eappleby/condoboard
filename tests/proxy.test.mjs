@@ -274,6 +274,7 @@ test("an owner reads the building's pages and reaches the billing function, and 
   assert.equal((await call("ali@x.com", "GET", "functions/v1/billing/me"))[0], 200);
   assert.equal((await call("ali@x.com", "POST", "functions/v1/billing/pay"))[0], 200);
   assert.equal((await call("ali@x.com", "POST", "functions/v1/billing/profile"))[0], 200);
+  for (const r of ["connect", "connected", "disconnect"]) assert.equal((await call("evan@x.com", "POST", "functions/v1/billing/" + r))[0], 200);
   const u = upstream[0];
   assert.equal(u.url, "https://proj.supabase.co/functions/v1/billing/me");
   // The functions get the service key and are told who and which building.
@@ -603,6 +604,10 @@ test("a superadmin adds, changes and approves buildings, and the first board mem
   [status, r] = await adminCall("buildings/" + B2, "boss@x.com", { method: "PATCH", body: { paused: true, billing: "yes", id: "x" } });
   assert.deepEqual([status, r.building], [200, { id: B2, paused: true }]);
   assert.equal((await adminCall("buildings/" + B2, "boss@x.com", { method: "PATCH", body: {} }))[0], 400);
+  [status, r] = await adminCall("buildings/" + B2, "boss@x.com", { method: "PATCH", body: { fee_percent: "1.5", fee_fixed_cents: 25 } });
+  assert.deepEqual([status, r.building], [200, { id: B2, fee_percent: 1.5, fee_fixed_cents: 25 }]);
+  assert.equal((await adminCall("buildings/" + B2, "boss@x.com", { method: "PATCH", body: { fee_percent: 30 } }))[0], 400);
+  assert.equal((await adminCall("buildings/" + B2, "boss@x.com", { method: "PATCH", body: { fee_fixed_cents: 2.5 } }))[0], 400);
   assert.equal((await adminCall("buildings/nope", "boss@x.com", { method: "PATCH", body: { paused: true } }))[0], 404);
   [status, r] = await adminCall("requests/" + B1, "boss@x.com", { method: "POST", body: { approve: true } });
   assert.deepEqual([status, r.approved, r.emailed], [200, true, true]);

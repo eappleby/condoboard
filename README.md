@@ -14,9 +14,9 @@ building.
 
 It also bills the owners. Common charges and other invoices are made on a
 schedule, emailed, and paid by bank or card through Stripe, with autopay.
-Each owner signs in and sees only their own apartment. Billing is switched
-on per building, and for now every building's payments go through the one
-Stripe account the billing function is set up with.
+Each owner signs in and sees only their own apartment. Each building
+connects its own Stripe account through Stripe Connect, and its payments
+go there.
 
 Everything but Stripe's per payment fee runs on free tiers:
 
@@ -36,7 +36,7 @@ Everything but Stripe's per payment fee runs on free tiers:
 | `index.html`, `style.css`, `app.js` | The whole web app. No build step. |
 | `config.js` | Supabase address and key. Empty means demo mode. |
 | `logo.svg`, `favicon.svg`, `favicon.png`, `apple-touch-icon.png` | The mark and its browser tab versions. |
-| `home-dashboard.png` | The picture on the homepage. `tests/home-picture.mjs` makes it. |
+| `home-dashboard.png`, `pictures/` | The pictures on the homepage. `tests/home-pictures.mjs` makes them. |
 | `functions/api/sb/[[path]].js` | Pages Function. The site's only way into Supabase. It checks the login and signs a token naming one building. |
 | `functions/auth/[[route]].js` | Pages Function. Signing in and out, who is signed in, and the waitlist form. |
 | `functions/api/admin/[[route]].js` | Pages Function behind the Admin page, for superadmins only. |
@@ -75,6 +75,11 @@ sample data and nothing is saved.
   page that is open starts open. A resident or an owner sees the same menu
   and search without Accounts, and Billing only with an apartment of their
   own. On a narrow screen it opens from the menu button.
+* **Getting started.** A checklist on Home of what someone new has to
+  do, for their role: the board's setup of the building, an owner's bank
+  account and autopay, and the pages that are a resident's own. Each step
+  ticks itself off once it is done, and has a button to the page where it
+  is done. Hide puts it in the account menu until everything is done.
 * **Home.** Five figures in one strip across the top, including the
   expected annual cost: each repeating item counted as often as it comes
   round in a year, plus one time items that are overdue or due within the
@@ -448,10 +453,13 @@ superadmin decides it on the Admin page, `/admin`, which only emails in
   for building, apartment and year. A building's row opens its apartments
   and an apartment's row its payments. Processed is what Stripe collected
   by bank or card. A payment a board recorded itself is counted apart.
-* **Billing on** lets a building use billing. Until each building has its
-  own Stripe connection, its payments go to the Stripe account the billing
-  function is set up with, so turn it on only for a building that account
-  belongs to.
+* **Billing on** shows the building's board the Billing tab. It takes no
+  payment until the board connects its own Stripe account there. The
+  Stripe column says which account is connected, or Own key for 372 12th
+  until it connects.
+* **Fee** sets the platform's fee on each of a building's payments, as a
+  percent plus a fixed amount, taken from what the building receives. It
+  applies only on a connected account, and is none until set.
 * **Pause** closes a building to its people and stops its emails. Nothing
   is deleted.
 
@@ -489,6 +497,10 @@ calls the function directly from the browser, so a build without the CORS
 headers fails with "Failed to fetch" even though the function is live.
 
 ### 6. Billing
+
+This is how 372 12th was set up, on its own Stripe key. The database,
+cron and webhook steps apply to every building. Section 6b connects each
+building's own account.
 
 Do this in Stripe's test mode first, then go live.
 
@@ -587,6 +599,59 @@ To go live:
    out. With Net 10 and a due date of January 10, that is December 31.
 8. Ask each owner to sign in and press Set up autopay on the Account tab.
 9. Stop the recurring payments in Bill.com before the first due date here.
+
+### 6b. Stripe Connect
+
+Each building's payments go to its own Stripe account. The site makes the
+charges on that account, so its owners, their saved banks, its payments and
+its payouts all live there. The platform's own Stripe account, On The Vine
+Media, LLC's, only connects them. Do this in test mode first.
+
+1. Open a Stripe account for the platform, separate from 372 12th's.
+2. In it, open Settings, Connect and finish the platform profile. Choose
+   the setup where Stripe charges each connected account its own
+   processing fees, and buildings get the full Stripe Dashboard.
+3. Under Settings, Connect, Onboarding options, OAuth, turn on OAuth, add
+   `https://www.selfmanagedbuilding.com/billing` as a redirect URI, and
+   copy the client id, which starts with `ca_`. Test mode and live mode
+   have different client ids.
+4. Under Developers, Webhooks, add an endpoint at
+   `https://YOUR_PROJECT_REF.supabase.co/functions/v1/billing/webhook` that
+   listens to events on connected accounts, for the events in step 8 of
+   section 6 plus `account.application.deauthorized`. Copy its signing
+   secret.
+5. Set the three secrets, each typed in, and deploy the function:
+
+   ```sh
+   read -s "K?Platform secret key: " && supabase secrets set STRIPE_PLATFORM_KEY="$K" --project-ref YOUR_PROJECT_REF
+   read "C?Connect client id: " && supabase secrets set STRIPE_CONNECT_CLIENT_ID="$C" --project-ref YOUR_PROJECT_REF
+   read -s "W?Connect webhook secret: " && supabase secrets set STRIPE_CONNECT_WEBHOOK_SECRET="$W" --project-ref YOUR_PROJECT_REF
+   supabase functions deploy billing --no-verify-jwt --project-ref YOUR_PROJECT_REF
+   ```
+
+6. Apply the migration with `supabase db push --remote` and push the code.
+
+A new building then connects on its own: the superadmin presses Billing on,
+the board chooses its banking holder on Billing, Settings, and the banking
+holder presses Connect Stripe. Stripe asks them to sign in to the building's
+account, or to open one, and sends them back connected. In that account,
+under Settings, Payments, Payment methods, they turn on ACH Direct Debit.
+Every board member is emailed when an account is connected or
+disconnected.
+
+For 372 12th, which used its own key before Connect: the banking holder
+presses Connect Stripe and signs in to 372's existing Stripe account. The
+owners' saved banks and autopay stay where they are, since they are in that
+account. The site refuses a different account while owners have banks
+saved. Once it is connected, delete the old webhook endpoint in 372's
+account and remove its two secrets:
+
+```sh
+supabase secrets unset STRIPE_SECRET_KEY STRIPE_WEBHOOK_SECRET --project-ref YOUR_PROJECT_REF
+```
+
+Disconnect, on Billing, Settings, stops a building's payments until an
+account is connected again. Disconnecting from Stripe's side does the same.
 
 How billing behaves:
 
@@ -730,7 +795,8 @@ sends 30 sign-in emails an hour unless the limit is raised under
 Authentication, Rate Limits. Supabase pauses free projects after
 about a week with no activity, and the hourly cron keeps it awake.
 
-Stripe has no monthly fee. As checked on 2026-12-01, a bank payment costs
+Stripe has no monthly fee, and Connect adds none on the setup where Stripe
+charges each building directly. As checked on 2026-12-01, a bank payment costs
 0.8% up to a $5.00 cap, which the building pays. That is about $21 a month
 for the six apartments at the December 2026 common charges. Linking a bank
 instantly costs $1.50 once, a failed bank payment $4.00 and a dispute

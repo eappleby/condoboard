@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import crypto from "node:crypto";
 import * as B from "../supabase/functions/billing/index.ts";
-import { fakeDb, fakeStripe, fakeMail, seed, ny, BUILDING } from "./fakes.mjs";
+import { fakeDb, fakeStripe, fakeConnect, fakeMail, seed, ny, BUILDING } from "./fakes.mjs";
 
 function world(at) {
   const s = seed();
@@ -10,8 +10,9 @@ function world(at) {
   const stripe = fakeStripe();
   const mail = fakeMail();
   const clock = { at };
-  const deps = { db, stripe, mail, appUrl: "https://site.test", now: () => clock.at };
-  return { ...s, db, stripe, mail, clock, deps, b: B.createBilling(deps, BUILDING) };
+  const connect = fakeConnect(stripe);
+  const deps = { db, stripe, connect, mail, appUrl: "https://site.test", now: () => clock.at };
+  return { ...s, db, stripe, connect, mail, clock, deps, b: B.createBilling(deps, BUILDING) };
 }
 const stripeFee = (total) => Math.round(total * 0.029) + 30;
 
@@ -602,7 +603,8 @@ test("no call sends payment_method_types, which Stripe's current API refuses", a
 });
 
 // ---------- more than one building ----------
-const B2 = { id: "00000000-0000-4000-8000-0000000000b2", name: "Second House", billing: true, paused: false, created_at: "2026-06-01" };
+const B2 = { id: "00000000-0000-4000-8000-0000000000b2", name: "Second House", billing: true, paused: false, created_at: "2026-06-01",
+  stripe_account: "acct_b2", stripe_connected: true, stripe_name: "Second House HOA" };
 function secondBuilding(w) {
   w.tables.buildings.push({ ...B2 });
   w.tables.billing_settings.push({ id: 2, building_id: B2.id, enabled: true, cards_enabled: true, card_percent: "2.900", card_fixed_cents: 30,
@@ -679,4 +681,173 @@ test("the handler works for the building the proxy names, and the hourly run for
   // A paused building is skipped.
   w.tables.buildings[1].paused = true;
   assert.deepEqual((await call("run", "", null, "POST"))[1].buildings.map((b) => b.building), ["372 12th"]);
+});
+
+// ---------- Stripe Connect ----------
+
+function connectWorld(at = ny("2027-01-05", 10)) {
+  const w = world(at);
+  const bld = { ...BUILDING };
+  const b = B.createBilling(w.deps, bld);
+  return { ...w, bld, b, row: () => w.tables.buildings[0] };
+}
+async function started(w, b, email = "evan@example.com") {
+  const who = await b.whoFor(email, false);
+  const { url } = await b.connectStart(who);
+  return { who, url: new URL(url), state: new URL(url).searchParams.get("state") };
+}
+
+test("connecting Stripe: only the banking holder, and the code only with its own state", async () => {
+  const w = connectWorld();
+  const { who, url, state } = await started(w, w.b);
+  assert.equal(url.origin + url.pathname, "https://connect.stripe.com/oauth/authorize");
+  const q = url.searchParams;
+  assert.deepEqual([q.get("client_id"), q.get("scope"), q.get("response_type"), q.get("redirect_uri")],
+    ["ca_test", "read_write", "code", "https://site.test/billing"]);
+  assert.deepEqual([q.get("stripe_user[email]"), q.get("stripe_user[business_name]")], ["evan@example.com", "372 12th"]);
+  await assert.rejects(w.b.connectStart(await w.b.whoFor("mitch@example.com", false)), /Only the person responsible/);
+  // The platform admin looking in, on no People tab, does not choose where the money goes.
+  w.state.managerNow = null;
+  await assert.rejects(w.b.connectStart(await w.b.whoFor("boss@example.com", true)), /Only the person responsible/);
+  w.state.managerNow = "m1";
+
+  await assert.rejects(w.b.connectFinish(who, { code: "ac_123456", state: "1.abc" }), /started elsewhere/);
+  await assert.rejects(w.b.connectFinish(await w.b.whoFor("mitch@example.com", false), { code: "ac_123456", state }), /Only the person/);
+  w.clock.at = new Date(w.clock.at.getTime() + 2 * 3600e3);
+  await assert.rejects(w.b.connectFinish(who, { code: "ac_123456", state }), /more than an hour/);
+  assert.equal(w.connect.oauthCalls.length, 0, "no code is spent on a bad state");
+});
+
+test("372 connects its own account and keeps its saved banks, and a different account is refused", async () => {
+  const w = connectWorld();
+  w.tables.billing_units[0].stripe_customer_id = "cus_saved";
+  // The wrong account: the owners' banks are not there, so it is undone.
+  w.connect.nextAccount = "acct_other";
+  let s = await started(w, w.b);
+  await assert.rejects(w.b.connectFinish(s.who, { code: "ac_123456", state: s.state }), /already uses \(acct_372\)/);
+  assert.deepEqual(w.connect.oauthCalls.map((c) => c.path), ["token", "deauthorize"]);
+  assert.equal(w.row().stripe_connected, undefined);
+
+  w.connect.nextAccount = "acct_372";
+  s = await started(w, w.b);
+  const r = await w.b.connectFinish(s.who, { code: "ac_654321", state: s.state });
+  assert.deepEqual(r, { connected: true, name: "Acct 372" });
+  assert.deepEqual([w.row().stripe_account, w.row().stripe_connected, w.row().stripe_legacy, w.row().stripe_name],
+    ["acct_372", true, false, "Acct 372"]);
+  // Every board member hears where the money goes now.
+  assert.deepEqual(w.mail.sent.map((m) => m.to).sort(), ["amanda@example.com", "evan@example.com", "mitch@example.com"]);
+  assert.match(w.mail.sent[0].html, /Acct 372/);
+
+  // From the next request on, its calls are made on its account, with the platform's key.
+  const b = B.createBilling(w.deps, { ...w.row() });
+  const ali = await b.whoFor("ali@example.com", false);
+  addInvoice(w, "i1", "u3", 49195);
+  await b.pay(ali, { invoices: ["i1"], method: "card" });
+  assert.equal(w.stripe.calls.at(-1).account, "acct_372");
+  const me = await b.me(await b.whoFor("evan@example.com", false));
+  assert.deepEqual(me.stripe, { connected: true, legacy: false, name: "Acct 372", account: "acct_372", available: true });
+  assert.equal((await b.me(ali)).stripe.account, null);
+});
+
+test("an account already connected to another building is refused", async () => {
+  const w = connectWorld();
+  w.tables.buildings.push({ id: "00000000-0000-4000-8000-0000000000b2", name: "Second House", stripe_account: "acct_b2", stripe_connected: true });
+  w.connect.nextAccount = "acct_b2";
+  const s = await started(w, w.b);
+  await assert.rejects(w.b.connectFinish(s.who, { code: "ac_123456", state: s.state }), /already connected to Second House/);
+});
+
+test("a building that has not connected takes no payment and is left out of the run", async () => {
+  const w = world(ny("2027-01-05", 10));
+  const b2 = { ...B2, stripe_account: null, stripe_connected: false };
+  secondBuilding(w);
+  Object.assign(w.tables.buildings[1], b2);
+  const bill = B.createBilling(w.deps, b2);
+  const pat = await bill.whoFor("pat@example.com", false);
+  await assert.rejects(bill.pay(pat, { invoices: ["ix"], method: "card" }), /Connect the building's Stripe account/);
+  const me = await bill.me(pat);
+  assert.deepEqual(me.stripe, { connected: false, legacy: false, name: null, account: null, available: true });
+  const handle = B.createHandler(w.deps, { webhookSecret: "whsec_t", isService: async () => true });
+  const r = await handle(new Request("https://x.supabase.co/functions/v1/billing/run", { method: "POST" }));
+  assert.deepEqual((await r.json()).buildings.map((b) => b.building), ["372 12th"]);
+});
+
+test("the platform's fee is taken only on a connected account, and only when set", async () => {
+  const w = world(ny("2027-01-05", 10));
+  assert.equal(B.platformFee({ ...BUILDING, fee_percent: 1 }, 10000), 0, "372 on its own key");
+  const on = { ...B2, fee_percent: "1.5", fee_fixed_cents: 25 };
+  assert.equal(B.platformFee(on, 10000), 175);
+  assert.equal(B.platformFee({ ...B2 }, 10000), 0);
+  assert.equal(B.platformFee({ ...B2, fee_fixed_cents: 500 }, 300), 299, "never the whole payment");
+  secondBuilding(w);
+  w.tables.billing_units.find((u) => u.id === "x1").pm_id = "pm_1";
+  w.tables.billing_units.find((u) => u.id === "x1").stripe_customer_id = "cus_1";
+  const bill = B.createBilling(w.deps, on);
+  await bill.pay(await bill.whoFor("pat@example.com", false), { invoices: ["ix"], method: "bank" });
+  const pi = w.stripe.calls.find((c) => c.path === "payment_intents");
+  assert.deepEqual([pi.account, pi.params.application_fee_amount, pi.params.amount], ["acct_b2", 175, 10000]);
+  // 372 on its own key sends no fee.
+  addInvoice(w, "i1", "u3", 49195);
+  await w.b.pay(await w.b.whoFor("ali@example.com", false), { invoices: ["i1"], method: "card" });
+  const cs = w.stripe.calls.at(-1);
+  assert.deepEqual([cs.account, cs.params.payment_intent_data.application_fee_amount], [undefined, undefined]);
+});
+
+test("Connect's webhook finds the building by its account, and a disconnect is reported to the board", async () => {
+  const w = world(ny("2027-01-05", 10));
+  secondBuilding(w);
+  const handle = B.createHandler(w.deps, { webhookSecret: "whsec_own", connectWebhookSecret: "whsec_connect", isService: async () => true });
+  const t = Math.floor(w.clock.at.getTime() / 1000);
+  const post = async (event, secret) => {
+    const body = JSON.stringify(event);
+    const r = await handle(new Request("https://x.supabase.co/functions/v1/billing/webhook", {
+      method: "POST", body, headers: { "stripe-signature": await sign(body, secret, t) } }));
+    return [r.status, await r.json()];
+  };
+  w.tables.billing_payments.push({ id: "pay1", building_id: B2.id, unit_id: "x1", invoice_id: "ix", stripe_pi: "pi_b2", amount_cents: 10000, status: "processing", method: "bank" });
+  w.stripe.objects.pi_b2 = { id: "pi_b2", status: "succeeded", amount: 10000, metadata: { invoices: "ix", unit_id: "x1", method: "bank", fee_cents: "0" } };
+  assert.equal((await post({ id: "evt_1", type: "payment_intent.succeeded", account: "acct_b2", data: { object: { id: "pi_b2" } } }, "whsec_wrong"))[0], 400);
+  const [st, out] = await post({ id: "evt_1", type: "payment_intent.succeeded", account: "acct_b2", data: { object: { id: "pi_b2" } } }, "whsec_connect");
+  assert.deepEqual([st, out], [200, { handled: "payment_intent.succeeded" }]);
+  assert.equal(w.stripe.calls.at(-1).account, "acct_b2", "the payment is read from the building's account");
+  assert.deepEqual(await post({ id: "evt_2", type: "payment_intent.succeeded", account: "acct_nobody", data: { object: { id: "pi_x" } } }, "whsec_connect"),
+    [200, { ignored: "No building has that Stripe account." }]);
+  // The old webhook never acts for a connected building.
+  assert.deepEqual(await post({ id: "evt_3", type: "payment_intent.succeeded", data: { object: { id: "pi_b2", metadata: { unit_id: "x1" } } } }, "whsec_own"),
+    [200, { ignored: "No building with billing matches this event." }]);
+
+  const [ds, dout] = await post({ id: "evt_4", type: "account.application.deauthorized", account: "acct_b2", data: { object: { id: "ca_test" } } }, "whsec_connect");
+  assert.deepEqual([ds, dout], [200, { disconnected: true }]);
+  assert.equal(w.tables.buildings[1].stripe_connected, false);
+  assert.equal(w.tables.buildings[1].stripe_account, "acct_b2", "kept, so its saved banks can be found again");
+  const told = () => w.mail.sent.filter((m) => /disconnected/.test(m.subject));
+  assert.deepEqual(told().map((m) => m.to), ["pat@example.com"]);
+  // Told once.
+  await post({ id: "evt_5", type: "account.application.deauthorized", account: "acct_b2", data: { object: {} } }, "whsec_connect");
+  assert.equal(told().length, 1);
+});
+
+test("the banking holder disconnects through Stripe, and the routes go through the handler", async () => {
+  const w = world(ny("2027-01-05", 10));
+  secondBuilding(w);
+  w.state.managerNow = null;
+  const handle = B.createHandler(w.deps, { webhookSecret: "whsec_t", isService: async () => true });
+  const call = async (route, email, body) => {
+    const r = await handle(new Request("https://x.supabase.co/functions/v1/billing/" + route, { method: "POST",
+      headers: { authorization: "Bearer service", "x-smb-email": email, "x-smb-building": B2.id }, body: JSON.stringify(body || {}) }));
+    return [r.status, await r.json()];
+  };
+  // Pat is on Second House's board, but nobody there holds banking.
+  assert.equal((await call("connect", "pat@example.com"))[0], 403);
+  w.tables.billing_settings[1].manager_member_id = "x9";
+  const realWhoami = w.rpcs.smb_whoami;
+  w.rpcs.smb_whoami = (a, db) => a.p_building === B2.id ? { member_id: "x9", name: "Pat Doe", on_board: true, unit_id: "x1", manager_id: "x9", is_manager: true } : realWhoami(a, db);
+  const [cs, c] = await call("connect", "pat@example.com");
+  assert.equal(cs, 200);
+  assert.match(c.url, /^https:\/\/connect\.stripe\.com\/oauth\/authorize\?/);
+  const [ds, d] = await call("disconnect", "pat@example.com");
+  assert.deepEqual([ds, d], [200, { disconnected: true }]);
+  assert.deepEqual(w.connect.oauthCalls.at(-1), { path: "deauthorize", params: { client_id: "ca_test", stripe_user_id: "acct_b2" } });
+  assert.equal(w.tables.buildings[1].stripe_connected, false);
+  assert.equal((await call("disconnect", "pat@example.com"))[0], 400, "nothing left to disconnect");
 });

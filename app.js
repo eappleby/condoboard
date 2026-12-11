@@ -520,7 +520,90 @@
         }).join("") + "</tbody></table></div>";
   }
 
+  // ---------------- getting started ----------------
+  // A short list on Home of what someone new has to do, by role, that ticks
+  // itself off from the data: the board's setup of the building, an owner's
+  // bank and autopay, and for anyone the pages that are theirs. Evan asked
+  // for it on 2026-12-11. Hide puts it away in this browser, and the account
+  // menu brings it back while anything is left. Once everything is done it
+  // goes away by itself.
+  function guideKey() {
+    return "smb-guide:" + ((SESSION && SESSION.building && SESSION.building.id) || "demo") + ":" + (myId() || "me");
+  }
+  function guideState() {
+    try { return JSON.parse(localStorage.getItem(guideKey()) || "{}") || {}; } catch (e) { return {}; }
+  }
+  function guideSave(st) {
+    try { localStorage.setItem(guideKey(), JSON.stringify(st)); } catch (e) { /* storage is off */ }
+  }
+  function guideSeen(view) {
+    const st = guideState();
+    if (st.seen && st.seen[view]) return;
+    st.seen = Object.assign({}, st.seen, { [view]: 1 });
+    guideSave(st);
+  }
+  function guideSteps() {
+    const steps = [];
+    const add = (title, done, path, label) => steps.push({ title, done: !!done, path, label });
+    const me = myId() ? memberById(myId()) : null;
+    const seen = guideState().seen || {};
+    if (adminOnly()) return steps;
+    if (me) add("Add your phone number", me.phone, "account", "Your account");
+    if (!reader()) {
+      add("Add the board's roles and who holds each", S.roles.some((r) => r.member_id), "people", "People");
+      add("Invite your board, owners and residents",
+        S.members.some((m) => m.id !== myId() && (m.invited_at || m.signed_in_at)), "people", "People");
+      add("Add the building's responsibilities", S.tasks.length, "tasks", "Responsibilities");
+      add("Add your vendors", S.vendors.length, "vendors", "Vendors");
+      add("Choose which emails go out", S.settings &&
+        (S.settings.reminders_enabled || S.settings.due_notices_enabled || S.settings.schedule_reminders_enabled), "notifications", "Notifications");
+      if (billingAvailable) {
+        add("Choose who manages billing", S.billing && S.billing.manager_task_id, "billing/settings", "Billing settings");
+        add("Connect the building's Stripe account", demoMode || (ME && ME.stripe && (ME.stripe.connected || ME.stripe.legacy)),
+          "billing/settings", "Billing settings");
+        add("Add the apartments and their owners", (S.units || []).length, "billing", "Apartments");
+      }
+    } else {
+      if (myTasks().length) add("See the responsibilities you hold", seen.tasks, "tasks", "Responsibilities");
+      if (mySlotPeople().length) add("See your turns on the schedules", seen.schedules, "schedules", "Schedules");
+      add("Look through the building's directory", seen.board, "people", "People");
+    }
+    if (billingAvailable && ME && ME.unit) {
+      add("Add your bank account for common charges", ME.unit.bank, "mine/account", "Your apartment");
+      add("Turn on autopay", ME.unit.autopay, "mine/account", "Your apartment");
+    }
+    return steps;
+  }
+  function guideLeft() { return guideSteps().some((x) => !x.done); }
+  function renderGuide() {
+    const steps = guideSteps();
+    const done = steps.filter((x) => x.done).length;
+    $("guide").hidden = !steps.length || done === steps.length || !!guideState().hidden;
+    if ($("guide").hidden) return;
+    $("guide-count").textContent = done + " of " + steps.length + " done";
+    $("guide-list").innerHTML = steps.map((x, i) =>
+      '<li class="guide-step' + (x.done ? " done" : "") + '"><span class="guide-mark" aria-hidden="true">' +
+      (x.done ? '<svg viewBox="0 0 16 16" focusable="false"><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' : i + 1) +
+      '</span><span class="guide-title">' + esc(x.title) + (x.done ? '<span class="visually-hidden">, done</span>' : "") + "</span>" +
+      (x.done ? "" : '<button type="button" class="btn" data-guide-go="' + esc(x.path) + '">' + esc(x.label) +
+        '<span class="visually-hidden">: ' + esc(x.title) + "</span></button>") + "</li>").join("");
+  }
+  $("guide-list").addEventListener("click", (e) => {
+    const b = e.target.closest("[data-guide-go]");
+    if (!b) return;
+    if (b.dataset.guideGo === "account") { openMeModal(); return; }
+    try { history.pushState(null, "", "/" + b.dataset.guideGo + location.search); } catch (err) { /* file:// */ }
+    route();
+  });
+  $("guide-hide").addEventListener("click", () => {
+    guideSave(Object.assign(guideState(), { hidden: true }));
+    renderGuide();
+    renderUserMenu();
+    toast("Getting started is in the account menu.");
+  });
+
   function renderDashboard() {
+    renderGuide();
     const open = S.tasks.filter(isActive);
     const overdue = open.filter((t) => daysUntil(t.due_date) != null && daysUntil(t.due_date) < 0)
       .sort((a, b) => a.due_date.localeCompare(b.due_date));
@@ -2334,6 +2417,7 @@
       (list.length > 1 ? list.map((b) => '<button type="button" class="user-item" role="menuitemradio" data-building="' +
         esc(b.id) + '" aria-checked="' + (b.id === here) + '">' + TICK + esc(b.name) + "</button>").join("") : "") +
       (me ? sep + '<button type="button" class="user-item" role="menuitem" data-account>Your account</button>' : "") +
+      (S && guideState().hidden && guideLeft() ? (me ? "" : sep) + '<button type="button" class="user-item" role="menuitem" data-guide>Getting started</button>' : "") +
       (admin ? (me ? "" : sep) + '<a class="user-item" role="menuitem" href="/admin" data-route>Admin</a>' : "") +
       (signOut ? sep + '<button type="button" class="user-item user-signout" role="menuitem" data-signout>Sign out</button>' : "");
   }
@@ -2357,6 +2441,16 @@
     if (other) { closeUserMenu(true); openBuilding(other.dataset.building); return; }
     if (e.target.closest("a[data-route]")) { closeUserMenu(false); return; }
     if (e.target.closest("[data-account]")) { closeUserMenu(true); openMeModal(); }
+    if (e.target.closest("[data-guide]")) {
+      closeUserMenu(false);
+      const st = guideState();
+      delete st.hidden;
+      guideSave(st);
+      renderUserMenu();
+      showView("dashboard");
+      $("guide-h").setAttribute("tabindex", "-1");
+      $("guide-h").focus();
+    }
   });
   // Arrow keys move through the menu, Escape closes it and hands focus back,
   // and Tab or a click anywhere else closes it. It does not close on losing
@@ -2985,6 +3079,11 @@
   // The person is back from Stripe. The address says which page they were on.
   function stripeReturn() {
     const q = new URLSearchParams(location.search);
+    // Back from connecting the building's Stripe account.
+    if (firstPath() === "billing" && q.has("state") && (q.has("code") || q.has("error"))) {
+      try { history.replaceState(null, "", "/billing"); } catch (e) { /* file:// in some browsers */ }
+      return { kind: "connect", code: q.get("code"), state: q.get("state"), error: q.get("error"), why: q.get("error_description") };
+    }
     const kind = q.has("paid") ? "paid" : q.has("linked") ? "linked" : null;
     if (!kind) return null;
     const session = q.get(kind);
@@ -2993,6 +3092,19 @@
   }
   async function finishReturn(back) {
     if (!back) return;
+    if (back.kind === "connect") {
+      setOwnerView(false);
+      showView("billing");
+      setBillTab("settings");
+      // Stripe sends the board back with access_denied when they cancel.
+      if (back.error) { toast(back.error === "access_denied" ? "Stripe was not connected." : "Stripe was not connected. " + (back.why || back.error), true); return; }
+      try {
+        const r = await billingCall("connected", { code: back.code, state: back.state });
+        await refreshBilling();
+        toast("Connected " + r.name + ".");
+      } catch (err) { billFail(err); }
+      return;
+    }
     // Only an owner's own actions go to Stripe, so that is the view to land
     // on: Account after linking a bank, where autopay shows, else Upcoming.
     mineTab = back.kind === "linked" ? "account" : "invoices";
@@ -3248,12 +3360,39 @@
       .sort((a, b) => a.title.localeCompare(b.title))
       .map((t) => ({ id: t.id, name: t.title + ", " + (firstName(t) || "nobody") }));
     fillSelect($("bf-manager"), tasks, s.manager_task_id || "", "Nobody");
+    renderStripe();
     const m = managerMember();
     $("bf-manager-line").textContent = m
       ? m.name + " can change billing. Every board member is emailed if that changes."
       : "Nobody holds it, so billing cannot be changed.";
     lockForm("billing-form", !isManager());
   }
+
+  // Where the building's payments go. The billing function says, in ME.
+  function renderStripe() {
+    const st = (ME && ME.stripe) || {};
+    $("stripe-line").textContent = demoMode ? "Demo mode has no Stripe account."
+      : st.connected ? "Payments go to the Stripe account " + (st.name || st.account) + "."
+      : st.legacy ? "Payments go to the Stripe account the site was first set up with. Connect that account to keep it."
+      : "Connect the building's Stripe account to take payments.";
+    $("stripe-connect").hidden = demoMode || !!st.connected;
+    $("stripe-disconnect").hidden = demoMode || !st.connected;
+    $("stripe-actions").hidden = demoMode;
+  }
+  $("stripe-connect").addEventListener("click", async () => {
+    $("stripe-connect").disabled = true;
+    try { location.href = (await billingCall("connect", {})).url; return; }
+    catch (err) { billFail(err); }
+    $("stripe-connect").disabled = false;
+  });
+  $("stripe-disconnect").addEventListener("click", async () => {
+    const st = (ME && ME.stripe) || {};
+    if (!confirm("Disconnect " + (st.name || "the Stripe account") + "? The building takes no payments until an account is connected again. Every board member is emailed.")) return;
+    $("stripe-disconnect").disabled = true;
+    try { await billingCall("disconnect", {}); await refreshBilling(); toast("Disconnected."); }
+    catch (err) { billFail(err); }
+    $("stripe-disconnect").disabled = false;
+  });
 
   /** Everything in a form becomes read only for someone who cannot change billing. */
   function lockForm(formId, locked) {
@@ -3273,7 +3412,9 @@
     if (shut) return;
     document.body.classList.toggle("is-manager", isManager());
     const mine = ownerView();
-    const missing = !ownerMode() && !S.billing ? "The billing tables are missing. Apply the migrations. See the README." : "";
+    const st = (ME && ME.stripe) || null;
+    const missing = !ownerMode() && !S.billing ? "The billing tables are missing. Apply the migrations. See the README."
+      : !ownerView() && st && !st.connected && !st.legacy ? "Payments need the building's Stripe account. Connect it on Settings." : "";
     $("billing-note").textContent = billingError || missing;
     $("billing-note").hidden = !(billingError || missing);
     // The board's view and an owner's view are never on screen together.
@@ -4168,6 +4309,8 @@
   // is the Billing view with its own menu entry, "mine".
   function showView(name) {
     currentView = name;
+    guideSeen(name);
+    if (name === "dashboard") renderGuide();
     const key = name === "billing" && canSwitch() && ownerView() ? "mine" : name;
     document.querySelectorAll(".tab").forEach((t) => {
       const on = t.dataset.tab === key;
@@ -4742,7 +4885,7 @@
       building_id: "demo-2", building: "Sample House", unit_id: "demo-u", apartment: "3", owners: "Sample Neighbor", invoice_number: 2001, description: "Sample dues" });
     return {
       buildings: [
-        { id: "demo", name: buildingName(), address: "Sample Street", billing: true, paused: false, people: S.members.length,
+        { id: "demo", name: buildingName(), address: "Sample Street", billing: true, paused: false, stripe_connected: true, stripe_name: "Sample Stripe account", people: S.members.length,
           board: S.members.filter((m) => m.on_board !== false).length, responsibilities: S.tasks.length, apartments: S.units.length },
         { id: "demo-2", name: "Sample House", address: null, billing: false, paused: true, people: 3, board: 3, responsibilities: 12, apartments: 0 },
       ],
@@ -4821,9 +4964,12 @@
       '<td class="t-num">' + esc(b.responsibilities) + "</td>" +
       '<td class="t-num">' + esc(b.apartments) + "</td>" +
       "<td>" + pillOf(b.billing ? "On" : "Off", b.billing) + "</td>" +
+      "<td>" + (b.stripe_connected ? esc(b.stripe_name || "Connected") : b.stripe_legacy ? "Own key" : '<span class="muted">Not connected</span>') +
+        (feeText(b) ? '<div class="t-desc">Fee ' + esc(feeText(b)) + "</div>" : "") + "</td>" +
       "<td>" + pillOf(b.paused ? "Paused" : "Active", !b.paused) + "</td>" +
       '<td class="t-actions"><button type="button" class="btn" data-admin="open" data-id="' + esc(b.id) + '">View as admin</button> ' +
         '<button type="button" class="btn" data-admin="billing" data-id="' + esc(b.id) + '">' + (b.billing ? "Billing off" : "Billing on") + "</button> " +
+        '<button type="button" class="btn" data-admin="fee" data-id="' + esc(b.id) + '">Fee<span class="visually-hidden"> for ' + esc(b.name) + "</span></button> " +
         '<button type="button" class="btn" data-admin="pause" data-id="' + esc(b.id) + '">' + (b.paused ? "Resume" : "Pause") + "</button></td></tr>").join("");
     renderAdminPayments();
   }
@@ -4925,9 +5071,8 @@
           toast(!approve ? "Declined." : out.emailed ? "Approved. " + r.email + " was emailed." : "Approved, but the email to " + r.email + " could not be sent.", approve && !out.emailed);
         }
       } else if (b) {
+        if (what === "fee") { openFeeModal(b); btn.disabled = false; return; }
         const patch = what === "billing" ? { billing: !b.billing } : { paused: !b.paused };
-        // Every building's payments run through one Stripe account for now.
-        if (patch.billing && !confirm("Turn billing on for " + b.name + "? Its payments go to the Stripe account the billing function is set up with.")) { btn.disabled = false; return; }
         if (patch.paused && !confirm("Pause " + b.name + "? Nobody there can sign in to it, and its emails stop.")) { btn.disabled = false; return; }
         if (demoMode) Object.assign(b, patch);
         else await adminCall("buildings/" + id, "PATCH", patch);
@@ -4937,6 +5082,37 @@
     } catch (err) { fail(err); btn.disabled = false; }
   });
   const uidLocal = () => crypto.randomUUID();
+  // The platform's fee, as "1.5% + $0.25". Empty when there is none.
+  function feeText(b) {
+    const pct = Number(b.fee_percent || 0), fixed = Number(b.fee_fixed_cents || 0);
+    return [pct ? pct + "%" : "", fixed ? fmtCents(fixed) : ""].filter(Boolean).join(" + ");
+  }
+  let feeBuilding = null;
+  function openFeeModal(b) {
+    feeBuilding = b;
+    $("fee-for").textContent = b.name;
+    $("fee-percent").value = Number(b.fee_percent || 0) || "";
+    $("fee-fixed").value = Number(b.fee_fixed_cents || 0) ? (Number(b.fee_fixed_cents) / 100).toFixed(2) : "";
+    openModal("fee-modal");
+    $("fee-percent").focus();
+  }
+  $("fee-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const b = feeBuilding;
+    const patch = { fee_percent: Number($("fee-percent").value || 0), fee_fixed_cents: Math.round(Number($("fee-fixed").value || 0) * 100) };
+    if (!(patch.fee_percent >= 0 && patch.fee_percent <= 20) || !(patch.fee_fixed_cents >= 0 && patch.fee_fixed_cents <= 1000)) {
+      toast("The fee is a percent from 0 to 20, plus up to $10.", true); return;
+    }
+    $("fee-save").disabled = true;
+    try {
+      if (demoMode) Object.assign(b, patch);
+      else await adminCall("buildings/" + b.id, "PATCH", patch);
+      closeModal("fee-modal");
+      toast("Saved.");
+      if (demoMode) renderAdmin(); else await loadAdmin();
+    } catch (err) { toast(err.message, true); }
+    $("fee-save").disabled = false;
+  });
   $("btn-new-building").addEventListener("click", () => {
     $("building-form").reset();
     openModal("building-modal");

@@ -8,7 +8,7 @@ const UNIQUE = {
 
 // The building every seeded row belongs to. A row with no building_id is
 // in it, the way the column's default puts a row in the only building.
-export const BUILDING = { id: "00000000-0000-4000-8000-0000000000b1", name: "372 12th", billing: true, paused: false, created_at: "2026-01-01" };
+export const BUILDING = { id: "00000000-0000-4000-8000-0000000000b1", name: "372 12th", billing: true, paused: false, created_at: "2026-01-01", stripe_legacy: true };
 const cell = (row, k) => (k === "building_id" ? row[k] ?? BUILDING.id : row[k]);
 
 function matches(row, f = {}) {
@@ -88,6 +88,7 @@ export function fakeStripe() {
     if (method === "GET" && objects[path.split("/").pop()]) return objects[path.split("/").pop()];
     if (method === "GET" && path.startsWith("payment_methods/")) return { id: path.split("/")[1], us_bank_account: { bank_name: "TEST BANK", last4: "6789" } };
     if (method === "POST" && path.endsWith("/detach")) return {};
+    if (method === "GET" && path === "account") return { id: stripe.accountId || "acct_372" };
     throw new Error("fake stripe: unhandled " + method + " " + path);
   };
   stripe.calls = calls;
@@ -95,6 +96,31 @@ export function fakeStripe() {
   stripe.byKey = {};
   return stripe;
 }
+
+// The platform's side of Connect. Calls on a connected account land in the
+// same fake, with the account recorded on the call.
+export function fakeConnect(stripe) {
+  const oauthCalls = [];
+  const connect = {
+    clientId: "ca_test", stateKey: "sk_test_platform", test: true,
+    as: (account) => async (method, path, params, key) => {
+      if (method === "GET" && path === "account") { calls(stripe).push({ method, path, account }); return { id: account, settings: { dashboard: { display_name: "Acct " + account.slice(5) } } }; }
+      const n = stripe.calls.length;
+      const out = await stripe(method, path, params, key);
+      stripe.calls[n].account = account;
+      return out;
+    },
+    oauth: async (path, params) => {
+      oauthCalls.push({ path, params });
+      if (connect.oauthFail) throw new Error(connect.oauthFail);
+      if (path === "token") return { stripe_user_id: connect.nextAccount || "acct_new", scope: "read_write" };
+      return { stripe_user_id: params.stripe_user_id };
+    },
+  };
+  connect.oauthCalls = oauthCalls;
+  return connect;
+}
+const calls = (stripe) => stripe.calls;
 
 export function fakeMail() {
   const sent = [];

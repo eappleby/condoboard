@@ -23,6 +23,37 @@
         <h1>Software for boards that manage their own building</h1>
         <a class="btn btn-primary btn-lg" href="/request" data-pub="request">Request access</a>
         <img class="pub-shot" src="/home-dashboard.png" width="2100" height="1290" alt="The home page of a building: what is overdue, what is due soon and what was done.">
+        <div class="pub-features">
+          <section class="pub-feature">
+            <div class="pub-feature-text">
+              <h2>Know what is due and who has it</h2>
+              <p>Each responsibility belongs to a board role, so nothing is lost when the board changes. Whoever holds it is emailed before it is due.</p>
+            </div>
+            <img class="pub-feature-img" src="/pictures/responsibilities.png" width="1872" height="1152" loading="lazy" alt="The Responsibilities page: each item with who it is assigned to, when it is due and what it costs.">
+          </section>
+          <section class="pub-feature">
+            <div class="pub-feature-text">
+              <h2>Collect common charges</h2>
+              <p>Invoices go out on a schedule. Owners pay by bank with autopay, or by card with the fee added, and the money goes to your building's own Stripe account.</p>
+            </div>
+            <img class="pub-feature-img" src="/pictures/billing.png" width="1872" height="1170" loading="lazy" alt="The Billing page: what is past due and due, and each apartment's balance, bank account and autopay.">
+          </section>
+          <section class="pub-feature">
+            <div class="pub-feature-text">
+              <h2>Keep rotations on track</h2>
+              <p>Set up trash and other turns by apartment, and whoever is on duty gets a reminder on the mornings you choose.</p>
+            </div>
+            <img class="pub-feature-img" src="/pictures/schedules.png" width="1872" height="1350" loading="lazy" alt="A trash and recycling schedule, with the apartment and people for each period.">
+          </section>
+          <section class="pub-feature">
+            <div class="pub-feature-text">
+              <h2>Everyone in one place</h2>
+              <p>The board, owners, residents and vendors, with each person seeing what their role allows.</p>
+            </div>
+            <img class="pub-feature-img" src="/pictures/people.png" width="1872" height="1008" loading="lazy" alt="The People page: the board's roles and its members.">
+          </section>
+        </div>
+        <a class="btn btn-primary btn-lg" href="/request" data-pub="request">Request access</a>
       </section>
 
       <section class="login-card" id="pub-login" aria-labelledby="login-title" hidden>
@@ -203,6 +234,14 @@
     <h1 class="view-title" id="page-title"></h1>
     <!-- ============ DASHBOARD ============ -->
     <section id="view-dashboard" class="view" aria-label="Dashboard">
+      <section class="guide" id="guide" aria-labelledby="guide-h" hidden>
+        <div class="guide-head">
+          <h2 id="guide-h">Getting started</h2>
+          <span class="guide-count" id="guide-count"></span>
+          <button type="button" class="btn" id="guide-hide">Hide</button>
+        </div>
+        <ol class="guide-list" id="guide-list"></ol>
+      </section>
       <div class="stats" id="stats"></div>
       <section class="dash-section" aria-labelledby="dash-attention-h">
         <h2 class="dash-h" id="dash-attention-h">Needs attention</h2>
@@ -522,6 +561,16 @@
         </div>
 
         <div class="subpanel" id="bill-panel-settings" role="tabpanel" aria-labelledby="bill-tab-settings" hidden>
+        <div class="settings-form">
+          <fieldset class="settings-block tone-blue" id="stripe-block">
+            <legend>Stripe</legend>
+            <p id="stripe-line"></p>
+            <div class="settings-actions manager-only" id="stripe-actions">
+              <button type="button" class="btn" id="stripe-disconnect">Disconnect</button>
+              <button type="button" class="btn btn-primary" id="stripe-connect">Connect Stripe</button>
+            </div>
+          </fieldset>
+        </div>
         <form id="billing-form" class="settings-form">
           <fieldset class="settings-block tone-slate">
             <legend>Billing</legend>
@@ -679,7 +728,7 @@
           <table class="table" id="building-table">
             <thead><tr>
               <th scope="col">Building</th><th scope="col" class="t-num">People</th><th scope="col" class="t-num">Responsibilities</th>
-              <th scope="col" class="t-num">Apartments</th><th scope="col">Billing</th><th scope="col">Status</th>
+              <th scope="col" class="t-num">Apartments</th><th scope="col">Billing</th><th scope="col">Stripe</th><th scope="col">Status</th>
               <th scope="col"><span class="visually-hidden">Actions</span></th>
             </tr></thead>
             <tbody id="building-tbody"></tbody>
@@ -1356,6 +1405,27 @@
         <div class="modal-actions">
           <span class="spacer"></span>
           <button type="submit" class="btn btn-primary" id="bf-save">Add and email them</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="modal-backdrop" id="fee-modal" role="dialog" aria-modal="true" aria-labelledby="fee-modal-title" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h2 id="fee-modal-title">Platform fee</h2>
+        <button class="btn-close" data-close="fee-modal" aria-label="Close">Close</button>
+      </div>
+      <form id="fee-form" class="modal-body" novalidate>
+        <p id="fee-for"></p>
+        <label class="field"><span>Percent of each payment</span>
+          <input class="input" id="fee-percent" type="number" min="0" max="20" step="0.01" inputmode="decimal"></label>
+        <label class="field"><span>Plus, in dollars</span>
+          <input class="input" id="fee-fixed" type="number" min="0" max="10" step="0.01" inputmode="decimal"></label>
+        <p class="hint">Taken from what the building receives, on a connected Stripe account only.</p>
+        <div class="modal-actions">
+          <span class="spacer"></span>
+          <button type="submit" class="btn btn-primary" id="fee-save">Save</button>
         </div>
       </form>
     </div>

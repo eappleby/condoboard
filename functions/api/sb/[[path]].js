@@ -31,7 +31,7 @@ const REST = /^\/rest\/v1\//;
 const ALLOWED = [REST, /^\/storage\/v1\//, /^\/functions\/v1\/send-reminders$/];
 // The billing function's routes for a signed in person. Its webhook and its
 // hourly run are called by Stripe and the cron, never through here.
-const BILLING = /^\/functions\/v1\/billing\/(me|setup|pay|confirm|autopay|forget|profile|charge|send|preview)$/;
+const BILLING = /^\/functions\/v1\/billing\/(me|setup|pay|confirm|autopay|forget|profile|charge|send|preview|connect|connected|disconnect)$/;
 const BILLING_TABLE = /^\/rest\/v1\/billing_/;
 // Account passwords. Encrypted on the way in and decrypted on the way out,
 // for the building's own board alone. See _secrets.js.

@@ -7,7 +7,7 @@
 //   GET   /api/admin/overview          buildings with counts, and the waitlist
 //   GET   /api/admin/payments          every payment, with its building and apartment
 //   POST  /api/admin/buildings         { name, address, member_name, member_email }
-//   PATCH /api/admin/buildings/<id>    { name, address, billing, paused }
+//   PATCH /api/admin/buildings/<id>    { name, address, billing, paused, fee_percent, fee_fixed_cents }
 //   POST  /api/admin/requests/<id>     { approve: true or false }
 //
 // Adding or approving a building emails its first board member. Nothing
@@ -88,6 +88,15 @@ export async function onRequest({ request, env, params, waitUntil }) {
     if (typeof body.address === "string") patch.address = body.address.trim().slice(0, 300) || null;
     if (typeof body.billing === "boolean") patch.billing = body.billing;
     if (typeof body.paused === "boolean") patch.paused = body.paused;
+    // The platform's fee, taken only on a building's connected account.
+    if (body.fee_percent !== undefined || body.fee_fixed_cents !== undefined) {
+      const pct = Number(body.fee_percent ?? 0), fixed = Number(body.fee_fixed_cents ?? 0);
+      if (!(pct >= 0 && pct <= 20) || !Number.isInteger(fixed) || fixed < 0 || fixed > 1000) {
+        return json({ error: "The fee is a percent from 0 to 20 and a fixed amount from 0 to 1000 cents." }, 400);
+      }
+      patch.fee_percent = Math.round(pct * 1000) / 1000;
+      patch.fee_fixed_cents = fixed;
+    }
     if (!Object.keys(patch).length) return json({ error: "Nothing to change." }, 400);
     const resp = await rest(env, "buildings?id=eq." + parts[1], { method: "PATCH", body: JSON.stringify(patch), headers: { Prefer: "return=representation" } });
     const rows = resp.ok ? await resp.json().catch(() => []) : null;

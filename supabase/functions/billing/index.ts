@@ -26,6 +26,18 @@
 //   /charge    banking holder only. Debits an apartment's bank now.
 //   /send      banking holder only. Emails an invoice now.
 //   /preview   board only. The invoice email, without sending it.
+//   /connect   banking holder only. The address of Stripe's page for
+//              connecting the building's own Stripe account.
+//   /connected banking holder only. Finishes that, with the code Stripe
+//              sends back.
+//   /disconnect  banking holder only. Disconnects the building's account.
+//
+// Each building's payments go to its own Stripe account, connected to the
+// platform's account through Stripe Connect. Charges are made on the
+// building's account, so its owners, their banks and its payouts live
+// there. A building with stripe_legacy, 372 12th before it connects, still
+// uses STRIPE_SECRET_KEY, its own account's key. Any other building can
+// take no payment until it connects.
 //
 // What the hourly run does, on the New York calendar:
 //
@@ -44,8 +56,13 @@
 // on Stripe's own pages.
 //
 // Secrets:
-//   STRIPE_SECRET_KEY       required. sk_test_... while testing.
-//   STRIPE_WEBHOOK_SECRET   required. whsec_..., from the webhook endpoint.
+//   STRIPE_PLATFORM_KEY     the platform account's secret key.
+//   STRIPE_CONNECT_CLIENT_ID  ca_..., from the platform's Connect settings.
+//   STRIPE_CONNECT_WEBHOOK_SECRET  whsec_..., from the platform's webhook
+//                           endpoint for events on connected accounts.
+//   STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET
+//                           372 12th's own account and its webhook, until it
+//                           connects. Remove both once it has.
 //   CLOUDMAILIN_USERNAME, CLOUDMAILIN_API_KEY, FROM_EMAIL, APP_URL
 //                           shared with send-reminders
 //
@@ -294,7 +311,30 @@ export function restDb(url: string, key: string, fetchFn: typeof fetch = fetch):
 }
 
 /** One building, as the buildings table has it. */
-export type Building = { id: string; name: string; billing?: boolean; paused?: boolean };
+export type Building = {
+  id: string; name: string; billing?: boolean; paused?: boolean;
+  /** The building's own Stripe account, acct_..., once connected. Kept after a disconnect. */
+  stripe_account?: string | null;
+  stripe_connected?: boolean;
+  stripe_name?: string | null;
+  /** Uses STRIPE_SECRET_KEY until it connects. Only 372 12th. */
+  stripe_legacy?: boolean;
+  /** The platform's fee on each payment, taken from what the building receives. */
+  fee_percent?: number | string | null;
+  fee_fixed_cents?: number | null;
+};
+
+/** Whether a building can take payments: connected, or 372 12th on its own key. */
+export function canCharge(b: Building): boolean {
+  return !!((b.stripe_connected && b.stripe_account) || b.stripe_legacy);
+}
+
+/** The platform's fee on a payment of `cents`, or 0. Never the whole payment. */
+export function platformFee(b: Building, cents: number): number {
+  if (!(b.stripe_connected && b.stripe_account)) return 0;
+  const fee = Math.round(cents * milli(b.fee_percent) / 100000) + Math.max(0, Math.round(Number(b.fee_fixed_cents || 0)));
+  return fee > 0 ? Math.min(fee, cents - 1) : 0;
+}
 
 // Stripe's event ids are unique everywhere, so this table has no building.
 const NO_BUILDING = new Set(["billing_events", "buildings"]);
@@ -339,7 +379,13 @@ export function form(obj: any, prefix = ""): string[] {
 // switched on, so ACH Direct Debit must be on under Payment methods there.
 export type Stripe = (method: string, path: string, params?: any, idempotencyKey?: string) => Promise<any>;
 
-export function makeStripe(secret: string, fetchFn: typeof fetch = fetch): Stripe {
+/**
+ * account makes the call on a connected account, through the Stripe-Account
+ * header. base is connect.stripe.com/oauth/ for connecting one.
+ */
+export function makeStripe(secret: string, fetchFn: typeof fetch = fetch,
+  opts: { account?: string; base?: string } = {}): Stripe {
+  const root = opts.base || "https://api.stripe.com/v1/";
   return async (method, path, params, idempotencyKey) => {
     // Stripe's own reply to a publishable key does not say which setting is wrong.
     if (secret.startsWith("pk_")) {
@@ -350,11 +396,13 @@ export function makeStripe(secret: string, fetchFn: typeof fetch = fetch): Strip
     const headers: Record<string, string> = { Authorization: "Bearer " + secret };
     if (!get) headers["Content-Type"] = "application/x-www-form-urlencoded";
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
-    const resp = await fetchFn("https://api.stripe.com/v1/" + path + (get && body ? "?" + body : ""),
+    if (opts.account) headers["Stripe-Account"] = opts.account;
+    const resp = await fetchFn(root + path + (get && body ? "?" + body : ""),
       { method, headers, body: get ? undefined : body });
     const data = await resp.json().catch(() => ({}));
     if (!resp.ok) {
-      const e: any = new Error(data?.error?.message || "Stripe returned " + resp.status);
+      // Connect's OAuth answers { error, error_description }.
+      const e: any = new Error(data?.error?.message || data?.error_description || "Stripe returned " + resp.status);
       e.stripe = data?.error || {};
       throw e;
     }
@@ -653,9 +701,25 @@ export type Who = {
   memberId: string | null; unitId: string | null;
 };
 
+/** The platform's side of Stripe Connect. */
+export type Connect = {
+  /** ca_..., the platform's Connect client id. */
+  clientId: string;
+  /** Stripe calls made on a building's connected account. */
+  as: (account: string) => Stripe;
+  /** POST connect.stripe.com/oauth/token or /deauthorize, with the platform's key. */
+  oauth: (path: "token" | "deauthorize", params: Record<string, string>) => Promise<any>;
+  /** Signs the state that goes through Stripe's connect page. */
+  stateKey: string;
+  /** True with a test key. */
+  test: boolean;
+};
+
 export type Deps = {
   db: Db;
+  /** STRIPE_SECRET_KEY: 372 12th's own account, for a building with stripe_legacy. */
   stripe: Stripe;
+  connect?: Connect | null;
   /** Sends one email. False when it could not be sent. */
   mail: (m: Message) => Promise<boolean>;
   appUrl?: string | null;
@@ -690,8 +754,24 @@ const FROM: Record<string, string[]> = {
  * Billing for one building. Every read and change goes through a database
  * narrowed to that building, and every email carries its name.
  */
+/** The Stripe calls for a building, or null while it cannot take payments. */
+export function stripeFor(deps: Deps, b: Building): Stripe | null {
+  if (b.stripe_connected && b.stripe_account) return deps.connect ? deps.connect.as(b.stripe_account) : null;
+  return b.stripe_legacy ? deps.stripe : null;
+}
+
+const NOT_CONNECTED = "Connect the building's Stripe account on Billing, Settings first.";
+
+async function hmacHex(key: string, text: string): Promise<string> {
+  const enc = new TextEncoder();
+  const k = await crypto.subtle.importKey("raw", enc.encode(key), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  return hex(await crypto.subtle.sign("HMAC", k, enc.encode(text)));
+}
+
 export function createBilling(deps: Deps, building: Building) {
-  const { stripe, mail } = deps;
+  const { mail } = deps;
+  const stripe: Stripe = stripeFor(deps, building) || (() => Promise.reject(new UserError(NOT_CONNECTED, 409)));
+  const live = !!(building.stripe_connected && building.stripe_account);
   const db = scopedDb(deps.db, building.id);
   const siteUrl = (deps.appUrl || DEFAULT_APP_URL).replace(/\/$/, "");
   const site: Site = { url: siteUrl, building: building.name };
@@ -759,7 +839,11 @@ export function createBilling(deps: Deps, building: Building) {
     return {
       role: who.board ? "board" : "owner", manager: who.manager, name: who.name, email: who.email, member_id: who.memberId,
       phone: (self && self.phone) || null,
-      stripe_test: deps.stripeTest !== false,
+      stripe_test: live && deps.connect ? deps.connect.test : deps.stripeTest !== false,
+      stripe: {
+        connected: live, legacy: !live && !!building.stripe_legacy, name: live ? building.stripe_name || null : null,
+        account: who.board && live ? building.stripe_account : null, available: !!deps.connect,
+      },
       enabled: !!s.enabled,
       card: { enabled: !!s.cards_enabled, percent: Number(s.card_percent), fixed_cents: Number(s.card_fixed_cents) },
       unit: unit && {
@@ -985,6 +1069,7 @@ export function createBilling(deps: Deps, building: Building) {
       confirm: "true",
       description: invs.map((i) => i.description).join(", ").slice(0, 300),
       metadata: { invoices: invs.map((i) => i.id).join(","), unit_id: unit.id, method: "bank", fee_cents: 0 },
+      application_fee_amount: platformFee(building, total) || undefined,
     }, key);
     await syncPaymentIntent(pi);
     // Stripe took the request but the payment is not under way.
@@ -1034,7 +1119,8 @@ export function createBilling(deps: Deps, building: Building) {
       const session = await stripe("POST", "checkout/sessions", {
         mode: "payment", customer, allowed_payment_method_types: ["card"],
         line_items: lineItems(invs, fee),
-        payment_intent_data: { metadata: { ...meta, method: "card", fee_cents: fee } },
+        payment_intent_data: { metadata: { ...meta, method: "card", fee_cents: fee },
+          application_fee_amount: platformFee(building, total) || undefined },
         metadata: meta,
         success_url: siteUrl + "/mine?paid={CHECKOUT_SESSION_ID}",
         cancel_url: siteUrl + "/mine",
@@ -1059,7 +1145,8 @@ export function createBilling(deps: Deps, building: Building) {
       mode: "payment", customer, allowed_payment_method_types: ["us_bank_account"],
       payment_method_options: { us_bank_account: { financial_connections: { permissions: ["payment_method"] } } },
       line_items: lineItems(invs, 0),
-      payment_intent_data: { setup_future_usage: "off_session", metadata: { ...meta, method: "bank", fee_cents: 0 } },
+      payment_intent_data: { setup_future_usage: "off_session", metadata: { ...meta, method: "bank", fee_cents: 0 },
+        application_fee_amount: platformFee(building, total) || undefined },
       metadata: meta,
       success_url: siteUrl + "/mine?paid={CHECKOUT_SESSION_ID}",
       cancel_url: siteUrl + "/mine",
@@ -1346,9 +1433,111 @@ export function createBilling(deps: Deps, building: Building) {
     return out;
   }
 
+  // ---------- the building's own Stripe account ----------
+
+  // The state Stripe hands back names nothing itself. It is a time and a
+  // signature over the time, the building and the person, so a code only
+  // finishes a connection started by the same person for the same building
+  // within the hour.
+  async function connectState(who: Who, at: number): Promise<string> {
+    return at + "." + (await hmacHex(deps.connect!.stateKey, `connect.${building.id}.${who.email}.${at}`)).slice(0, 40);
+  }
+  async function stateOk(who: Who, state: unknown): Promise<boolean> {
+    const m = /^(\d{9,12})\.([0-9a-f]{40})$/.exec(String(state || ""));
+    if (!m) return false;
+    const at = Number(m[1]), now = Math.floor(clock().getTime() / 1000);
+    if (now - at > 3600 || at - now > 300) return false;
+    return (await connectState(who, at)) === m[0];
+  }
+  // Only the banking holder on the building's own People tab. The platform
+  // admin looking in does not choose where a building's money goes.
+  function mustConnect(who: Who): Connect {
+    if (!who.manager || !who.memberId) throw new UserError("Only the person responsible for banking can do that.", 403);
+    if (!deps.connect) throw new UserError("Stripe Connect is not set up on the billing function. See README.md, Billing.", 503);
+    return deps.connect;
+  }
+  async function tellBoard(title: string, pill: string, lines: string[]) {
+    await send((await boardPeople()).map((p) => boardAlertEmail(p, title, pill, lines, site)));
+  }
+
+  /** The address of Stripe's page, where the board signs in to its account or opens one. */
+  async function connectStart(who: Who) {
+    const c = mustConnect(who);
+    const q: Record<string, string> = {
+      response_type: "code", client_id: c.clientId, scope: "read_write",
+      state: await connectState(who, Math.floor(clock().getTime() / 1000)),
+      redirect_uri: siteUrl + "/billing",
+      "stripe_user[email]": who.email, "stripe_user[country]": "US",
+      "stripe_user[business_name]": building.name,
+      "stripe_user[product_description]": "Common charges for the apartments of " + building.name,
+    };
+    return { url: "https://connect.stripe.com/oauth/authorize?" + new URLSearchParams(q).toString() };
+  }
+
+  /** Stripe sent the board back with a code. It becomes the building's connected account. */
+  async function connectFinish(who: Who, body: any) {
+    const c = mustConnect(who);
+    if (!(await stateOk(who, body.state))) {
+      throw new UserError("That connection was started elsewhere or more than an hour ago. Press Connect Stripe again.");
+    }
+    const code = String(body.code || "");
+    if (!/^[A-Za-z0-9_]{6,200}$/.test(code)) throw new UserError("Stripe did not send a code back.");
+    const t = await c.oauth("token", { grant_type: "authorization_code", code });
+    const acct = String((t && t.stripe_user_id) || "");
+    if (!/^acct_[A-Za-z0-9]+$/.test(acct)) throw new UserError("Stripe did not say which account was connected.", 502);
+    const undo = async (msg: string) => {
+      await c.oauth("deauthorize", { client_id: c.clientId, stripe_user_id: acct }).catch(() => null);
+      throw new UserError(msg);
+    };
+    const taken = (await deps.db.select("buildings", { eq: { stripe_account: acct } })).find((b: Building) => b.id !== building.id);
+    if (taken) await undo("That Stripe account is already connected to " + taken.name + ". Each building needs its own.");
+    // Owners' saved banks live in the account they were saved in. A
+    // different account would not have them.
+    const saved = (await db.select("billing_units")).some((u: Unit) => u.stripe_customer_id);
+    let before = building.stripe_account || null;
+    if (!before && building.stripe_legacy && saved) before = (await deps.stripe("GET", "account").catch(() => null))?.id || null;
+    if (saved && before && before !== acct) {
+      await undo("Connect the Stripe account the building already uses" + (building.stripe_name ? ", " + building.stripe_name : "") +
+        " (" + before + "). The owners' saved bank accounts are in it.");
+    }
+    const a = await c.as(acct)("GET", "account").catch(() => null);
+    const name = String((a && ((a.settings && a.settings.dashboard && a.settings.dashboard.display_name) ||
+      (a.business_profile && a.business_profile.name) || a.email)) || acct).slice(0, 200);
+    const patch = { stripe_account: acct, stripe_connected: true, stripe_name: name, stripe_legacy: false,
+      stripe_connected_at: clock().toISOString() };
+    await deps.db.update("buildings", patch, { eq: { id: building.id } });
+    Object.assign(building, patch);
+    await tellBoard("Stripe account connected", "Billing",
+      [`${who.name || who.email} connected the Stripe account ${name}. ${building.name}'s payments now go to it.`]);
+    return { connected: true, name };
+  }
+
+  async function disconnect(who: Who) {
+    const c = mustConnect(who);
+    if (!live) throw new UserError("No Stripe account is connected.");
+    await c.oauth("deauthorize", { client_id: c.clientId, stripe_user_id: building.stripe_account! }).catch((e: Error) => {
+      // Already disconnected from Stripe's side is the same outcome.
+      if (!/not connected|invalid_client/i.test(e.message)) throw new UserError("Stripe would not disconnect it. " + e.message, 502);
+    });
+    return await onDeauthorized(who.name || who.email);
+  }
+
+  /** The account is no longer connected, from here or from Stripe. Safe to repeat. */
+  async function onDeauthorized(by?: string) {
+    const rows = await deps.db.update("buildings", { stripe_connected: false },
+      { eq: { id: building.id, stripe_connected: true } });
+    if (rows.length) {
+      building.stripe_connected = false;
+      await tellBoard("Stripe account disconnected", "Billing", [
+        `${by ? by + " disconnected" : "Stripe reports that it disconnected"} the Stripe account ${building.stripe_name || building.stripe_account}. ` +
+        `${building.name} can take no payments until a Stripe account is connected again on Billing, Settings.`]);
+    }
+    return { disconnected: true };
+  }
+
   return {
     whoFor, me, setup, pay, confirm, setAutopay, forget, saveProfile, charge, sendInvoice, preview,
-    handleEvent, syncPaymentIntent, syncSetupIntent, run,
+    handleEvent, syncPaymentIntent, syncSetupIntent, run, connectStart, connectFinish, disconnect, onDeauthorized,
   };
 }
 
@@ -1359,7 +1548,10 @@ export function createBilling(deps: Deps, building: Building) {
 export type Env = {
   /** True when the request carries the service key, which only the proxy and the cron's caller hold. */
   isService: (req: Request) => Promise<boolean>;
+  /** 372 12th's own webhook, until it connects. */
   webhookSecret: string;
+  /** The platform's webhook for events on connected accounts. */
+  connectWebhookSecret?: string;
 };
 
 function json(body: unknown, status = 200): Response {
@@ -1372,10 +1564,11 @@ export function createHandler(deps: Deps, env: Env) {
   const clock = deps.now || (() => new Date());
   const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
   const billingFor = (b: Building) => createBilling(deps, b);
-  // Buildings with billing, oldest first. The service key reads them all.
+  // Buildings with billing that can take payments, oldest first. The
+  // service key reads them all.
   async function billed(): Promise<Building[]> {
     return (await deps.db.select("buildings", { eq: { billing: true }, order: "created_at.asc" }))
-      .filter((b: Building) => !b.paused);
+      .filter((b: Building) => !b.paused && canCharge(b));
   }
 
   /**
@@ -1384,7 +1577,7 @@ export function createHandler(deps: Deps, env: Env) {
    * billing, an event that names none of them is that building's.
    */
   async function buildingOfEvent(event: any): Promise<Building | null> {
-    const all = await billed();
+    const all = (await billed()).filter((b) => b.stripe_legacy);
     const o = (event && event.data && event.data.object) || {};
     const byId = (id: unknown) => all.find((b) => b.id === id) || null;
     const unitId = o.metadata && o.metadata.unit_id;
@@ -1411,10 +1604,23 @@ export function createHandler(deps: Deps, env: Env) {
       if (route === "webhook") {
         if (req.method !== "POST") return json({ error: "POST only." }, 405);
         const raw = await req.text();
-        const ok = await verifyStripeSignature(raw, req.headers.get("stripe-signature") || "",
-          env.webhookSecret, Math.floor(clock().getTime() / 1000));
-        if (!ok) return json({ error: "The signature does not match STRIPE_WEBHOOK_SECRET." }, 400);
+        const sig = req.headers.get("stripe-signature") || "";
+        const now = Math.floor(clock().getTime() / 1000);
+        const viaConnect = await verifyStripeSignature(raw, sig, env.connectWebhookSecret || "", now);
+        const viaOwn = !viaConnect && await verifyStripeSignature(raw, sig, env.webhookSecret, now);
+        if (!viaConnect && !viaOwn) {
+          return json({ error: "The signature matches neither STRIPE_CONNECT_WEBHOOK_SECRET nor STRIPE_WEBHOOK_SECRET." }, 400);
+        }
         const event = JSON.parse(raw);
+        // An event on a connected account names the account.
+        if (viaConnect) {
+          const acct = String(event.account || "");
+          const b: Building | undefined = acct ? (await deps.db.select("buildings", { eq: { stripe_account: acct } }))[0] : undefined;
+          if (!b) return json({ ignored: "No building has that Stripe account." });
+          if (event.type === "account.application.deauthorized") return json(await billingFor(b).onDeauthorized());
+          if (!b.billing || b.paused || !b.stripe_connected) return json({ ignored: "Billing is off for " + b.name + "." });
+          return json(await billingFor(b).handleEvent(event));
+        }
         const building = await buildingOfEvent(event);
         if (!building) return json({ ignored: "No building with billing matches this event." });
         return json(await billingFor(building).handleEvent(event));
@@ -1462,6 +1668,9 @@ export function createHandler(deps: Deps, env: Env) {
         case "profile": return json(await b.saveProfile(who, body));
         case "charge": return json(await b.charge(who, body));
         case "send": return json(await b.sendInvoice(who, body));
+        case "connect": return json(await b.connectStart(who));
+        case "connected": return json(await b.connectFinish(who, body));
+        case "disconnect": return json(await b.disconnect(who));
       }
       return json({ error: "Not found." }, 404);
     } catch (e) {
@@ -1480,6 +1689,8 @@ if (import.meta.main) {
   const mailUser = Deno.env.get("CLOUDMAILIN_USERNAME");
   const mailKey = Deno.env.get("CLOUDMAILIN_API_KEY");
   const from = Deno.env.get("FROM_EMAIL") ?? DEFAULT_FROM;
+  const PLATFORM = String(Deno.env.get("STRIPE_PLATFORM_KEY") ?? "");
+  const CLIENT_ID = String(Deno.env.get("STRIPE_CONNECT_CLIENT_ID") ?? "");
   const checked = new Map<string, boolean>();
 
   const handle = createHandler({
@@ -1500,10 +1711,18 @@ if (import.meta.main) {
       if (!resp.ok) console.error("CloudMailin refused an email", resp.status, await resp.text().catch(() => ""));
       return resp.ok;
     },
+    connect: PLATFORM && CLIENT_ID ? {
+      clientId: CLIENT_ID,
+      as: (account: string) => makeStripe(PLATFORM, fetch, { account }),
+      oauth: (path, params) => makeStripe(PLATFORM, fetch, { base: "https://connect.stripe.com/oauth/" })("POST", path, params),
+      stateKey: PLATFORM,
+      test: !PLATFORM.startsWith("sk_live_"),
+    } : null,
     appUrl: Deno.env.get("APP_URL") ?? null,
     stripeTest: !String(Deno.env.get("STRIPE_SECRET_KEY") ?? "").startsWith("sk_live_"),
   }, {
     webhookSecret: Deno.env.get("STRIPE_WEBHOOK_SECRET") ?? "",
+    connectWebhookSecret: Deno.env.get("STRIPE_CONNECT_WEBHOOK_SECRET") ?? "",
     // This function is deployed without the gateway's JWT check, because
     // Stripe cannot send one. So the service key is checked here: either it
     // is the key this function was given, or it reads the buildings table,
