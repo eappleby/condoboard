@@ -634,7 +634,8 @@ a line so no name breaks in the middle, the apartment, the balance due,
 red with Past due when anything is late, and the next payment with its
 due date. It is a row of four on a wide screen, two by two below 900px,
 and label and value rows below 560px. Under it, while anything is open,
-Pay by bank and Pay by card pay every open invoice at once, oldest first
+"Pay $X by bank" and "Pay $Y by card", worded alike as Evan asked on
+2026-12-11, with the card total including its fee, pay every open invoice at once, oldest first
 and at most ten, through `payableInvoices()` and `data-invs`. The next
 payment, from `nextPayment()`, is the soonest open invoice not yet past
 due, or else the first of `ME.upcoming`, from `upcomingCharges()` in the
@@ -864,12 +865,34 @@ from the data rather than by the person:
   autopay, from `ME.unit`.
 
 Each step left has a button to the page where it is done, or Your account.
-It disappears once every step is done, and Hide puts it away. Getting
-started in the account menu, there for anyone with steps, restarts it, as
-Evan asked: it opens Home with the list up, ticked or not, until Hide, and
-the pages to look at count again. What the data says is done stays done.
-The state lives in localStorage under the building and the person, so it is
-per browser, which is enough for a list that ticks itself off anyway.
+It disappears once every step is done, and Hide puts it away. The foot of
+the menu, in `[data-nav-guide]` in both the side menu and the phone menu,
+shows "Getting started 6 of 11" over a thin green bar while anything is
+left, which opens the list on Home again, and always has Take the tour, as
+Evan asked. `renderNavGuide()` draws it, from `renderGuide()`, which
+`showView()` calls on every page. The state lives in localStorage under the
+building and the person, so it is per browser, which is enough for a list
+that ticks itself off anyway.
+
+**The tour.** Evan found the list was not a tutorial and chose a guided
+tour. `tourSteps()` builds it by role: a welcome, Home, the menu,
+Responsibilities, Schedules, People, Vendors, the Building group, Billing
+(the board's, or an owner's own apartment), Notifications when they see
+it, search, the account button, then Getting started and the foot of the
+menu. Each step has a path, which `tourGo()` opens (null stays put, "" is
+Home), a list of selectors whose first visible match is ringed, falling
+back to the phone's menu button, and a sentence or two. `placeTour()` puts
+the card below, above, right or left of the ring where it covers nothing,
+else in the corner, and in the middle over a dimmed page when nothing is
+ringed. On a phone the stylesheet docks it at the bottom. While it runs
+`#tour-mask` takes every click and `tourKey()` keeps Tab in the card and
+stops every key reaching the page. Escape or Skip tour ends it the way
+Finish does: on Home with Getting started up, even when done, and the
+focus on its heading. It starts by itself when `/auth/me` says
+`role.first`, the first time this person opens this building, unless this
+browser has toured already. Starting it resets the pages to look at, which
+the tour then opens. A change to a page's layout may need its step's
+selectors changed.
 A new kind of setup worth guiding goes in `guideSteps()` with a test of the
 data that says it is done.
 

@@ -147,6 +147,10 @@
         </div>
       </div>
     </nav>
+    <div class="nav-guide" data-nav-guide hidden>
+      <button type="button" class="nav-guide-open" data-guide-open><span class="nav-guide-label">Getting started <span data-guide-count></span></span><span class="nav-guide-bar" aria-hidden="true"><span data-guide-fill></span></span></button>
+      <button type="button" class="nav-guide-tour" data-guide-tour>Take the tour</button>
+    </div>
   </aside>
 
   <div class="shell" id="shell">
@@ -224,6 +228,10 @@
         </div>
       </div>
     </nav>
+    <div class="nav-guide" data-nav-guide hidden>
+      <button type="button" class="nav-guide-open" data-guide-open><span class="nav-guide-label">Getting started <span data-guide-count></span></span><span class="nav-guide-bar" aria-hidden="true"><span data-guide-fill></span></span></button>
+      <button type="button" class="nav-guide-tour" data-guide-tour>Take the tour</button>
+    </div>
     <div class="sidebar-foot">
       <button type="button" class="signout" data-signout hidden>Sign out</button>
     </div>
@@ -1428,6 +1436,20 @@
           <button type="submit" class="btn btn-primary" id="fee-save">Save</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <div class="tour-mask" id="tour-mask" hidden></div>
+  <div class="tour-ring" id="tour-ring" hidden></div>
+  <div class="tour-card" id="tour-card" role="dialog" aria-modal="true" aria-labelledby="tour-title" aria-describedby="tour-text" hidden>
+    <p class="tour-count" id="tour-count"></p>
+    <h2 id="tour-title" tabindex="-1"></h2>
+    <p id="tour-text"></p>
+    <div class="tour-actions">
+      <button type="button" class="btn" id="tour-skip">Skip tour</button>
+      <span class="spacer"></span>
+      <button type="button" class="btn" id="tour-back">Back</button>
+      <button type="button" class="btn btn-primary" id="tour-next">Next</button>
     </div>
   </div>
 

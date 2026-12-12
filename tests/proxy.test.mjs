@@ -695,11 +695,13 @@ test("the first time a person opens their building is recorded, once it is known
   let res = await authFn.onRequest({ request: new Request("https://site.test/auth/me", { headers: h }), env, params: { route: ["me"] } });
   assert.equal(res.status, 200);
   assert.deepEqual(marked, [{ p_email: "mitch@x.com", p_building: B1 }]);
+  assert.equal((await res.json()).role.first, true, "the site starts its tour");
   // A database from before this change says nothing, and nothing is written.
   marked = []; role.clearRoleCache();
   delete people[B1]["mitch@x.com"].signed_in;
   res = await authFn.onRequest({ request: new Request("https://site.test/auth/me", { headers: h }), env, params: { route: ["me"] } });
   assert.equal(marked.length, 0);
+  assert.equal((await res.json()).role.first, false);
 });
 
 test("a person changes their own name and phone, in the building that is open", async () => {

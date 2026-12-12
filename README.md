@@ -79,8 +79,11 @@ sample data and nothing is saved.
   do, for their role: the board's setup of the building, an owner's bank
   account and autopay, and the pages that are a resident's own. Each step
   ticks itself off once it is done, and has a button to the page where it
-  is done. Hide puts it away, and Getting started in the account menu
-  restarts it.
+  is done. Hide puts it away. The foot of the menu shows how far along it
+  is, which opens it again, and Take the tour.
+* **The tour.** A guided walk through the site for the person's role, one
+  part of a page at a time, with Back, Next and Skip. It starts the first
+  time someone opens their building.
 * **Home.** Five figures in one strip across the top, including the
   expected annual cost: each repeating item counted as often as it comes
   round in a year, plus one time items that are overdue or due within the
@@ -130,8 +133,9 @@ sample data and nothing is saved.
   there updates billing and its emails. Any board member can see all of it. Only the person
   who holds the banking responsibility can change it. See Billing below.
 * **An owner's page.** A summary on top: the owners, the apartment, the
-  balance due, and the next payment with its due date, with Pay by bank
-  and Pay by card for everything open. Then four tabs. Until the site
+  balance due, and the next payment with its due date, with "Pay $X by
+  bank" and "Pay $Y by card" for everything open, the card total
+  including its fee. Then four tabs. Until the site
   knows who has signed in it shows only Loading, so nobody sees tabs that
   are not theirs. Invoices lists every invoice, and each opens with its
   dates and payments and a Print button for the owner's records. Payments

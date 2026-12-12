@@ -525,9 +525,8 @@
   // itself off from the data: the board's setup of the building, an owner's
   // bank and autopay, and for anyone the pages that are theirs. Evan asked
   // for it on 2026-12-11. Hide puts it away in this browser. Once everything
-  // is done it goes away by itself. Getting started in the account menu
-  // restarts it: the pages to look at count again, and it stays up, ticked
-  // or not, until Hide.
+  // is done it goes away by itself. The tour restarts it: the pages to look
+  // at count again, and it stays up, ticked or not, until Hide.
   function guideKey() {
     return "smb-guide:" + ((SESSION && SESSION.building && SESSION.building.id) || "demo") + ":" + (myId() || "me");
   }
@@ -575,9 +574,33 @@
     }
     return steps;
   }
+  // The foot of the menu shows how far along Getting started is, while
+  // anything is left, and always has Take the tour. Evan asked for both
+  // there on 2026-12-11.
+  function renderNavGuide(steps, done) {
+    const left = steps.length && done < steps.length;
+    document.querySelectorAll("[data-nav-guide]").forEach((box) => {
+      box.hidden = adminOnly() || !steps.length;
+      box.querySelector("[data-guide-open]").hidden = !left;
+      box.querySelector("[data-guide-count]").textContent = done + " of " + steps.length;
+      box.querySelector("[data-guide-fill]").style.width = (steps.length ? Math.round(100 * done / steps.length) : 0) + "%";
+    });
+  }
+  document.querySelectorAll("[data-guide-open]").forEach((b) => b.addEventListener("click", () => {
+    closeSidebar();
+    const st = guideState();
+    delete st.hidden;
+    guideSave(st);
+    tourGo("");
+    renderGuide();
+    $("guide-h").setAttribute("tabindex", "-1");
+    $("guide-h").focus();
+  }));
+  document.querySelectorAll("[data-guide-tour]").forEach((b) => b.addEventListener("click", () => { closeSidebar(); startTour(); }));
   function renderGuide() {
     const steps = guideSteps();
     const done = steps.filter((x) => x.done).length;
+    renderNavGuide(steps, done);
     const st = guideState();
     $("guide").hidden = !steps.length || !!st.hidden || (done === steps.length && !st.restarted);
     if ($("guide").hidden) return;
@@ -601,8 +624,182 @@
     delete st.restarted;
     guideSave(Object.assign(st, { hidden: true }));
     renderGuide();
-    toast("Getting started is in the account menu.");
+    toast("Getting started at the foot of the menu brings it back.");
   });
+
+  // ---------------- the tour ----------------
+  // A walk through the site for the person's role, asked for by Evan on
+  // 2026-12-11 when the checklist alone was not a tutorial. Each step opens
+  // a page, rings one part of it and says in a sentence or two what it is
+  // for. It starts by itself the first time someone opens their building
+  // (role.first from /auth/me), and Take the tour at the foot of the menu
+  // starts it again. It ends on Home with Getting started showing. While it runs
+  // the mask takes every click and the card holds the focus.
+  function tourSteps() {
+    const board = !reader();
+    const T = (path, target, title, text) => ({ path, target, title, text });
+    const steps = [
+      T("", null, "Welcome to " + buildingName(), board
+        ? "A short tour of where things are and what the board does here. Skip it any time, and find it again at the foot of the menu."
+        : "A short tour of what you can see and do here. Skip it any time, and find it again at the foot of the menu."),
+      T("", "#stats", "Home", "What needs attention across the building: what is overdue, what is due soon, and what was done recently."),
+      T(null, ["#tabs", "#menu-open"], "The menu", "Every page is here, in groups. Press a group's name to open it."),
+      T("tasks", ["#view-tasks .table-wrap", "#btn-new-task"], "Responsibilities", board
+        ? "Every job the building has to do. Each is assigned to a board role, so it stays put when the board changes, and whoever holds it is emailed before it is due. Marking a repeating one done moves it to its next date."
+        : "What the building has to do and who has it. When one is yours, mark it done here."),
+      T("schedules", ["#schedule-list > *", "#btn-new-schedule", "#view-schedules"], "Schedules", board
+        ? "Rotations like trash, by apartment. The people on duty get a reminder email on the days you choose."
+        : "Rotations like trash, by apartment. When it is your turn, a reminder email comes to you."),
+      T("people", board ? ["#btn-invite"] : ["#member-grid"], "People", board
+        ? "The board, owners and residents. Invite someone here and they sign in with their email. Roles say who holds what."
+        : "Who is on the board, and who lives in the building."),
+      T("vendors", board ? ["#btn-new-vendor"] : ["#vendor-grid-contracted", "#view-vendors"], "Vendors", board
+        ? "Contractors and service companies, with their contacts, costs and documents."
+        : "The contractors and service companies the building uses, with how to reach them."),
+      T(null, ['#tabs .nav-group[data-group="building"]', "#menu-open"], "Building", board
+        ? "Fixtures lists the paint colors, fittings and appliances. Accounts keeps the building's utility and city logins, with passwords hidden until someone on the board opens them."
+        : "Fixtures lists the paint colors, fittings and appliances, for repairs and touch ups."),
+    ];
+    if (billingAvailable && board) {
+      steps.push(T("billing", "#billing-tabs", "Billing", "Common charges for each apartment: invoices, payments and recurring charges. Settings is where the banking holder connects the building's Stripe account."));
+    } else if (billingAvailable && ME && ME.unit) {
+      steps.push(T("mine", ["#billing-mine .bill-top", "#billing-mine"], "Billing", "Your apartment's common charges. Add a bank account and turn on autopay, or pay an invoice by bank or card."));
+    }
+    if (seesNotices()) {
+      steps.push(board
+        ? T("notifications", "#settings-form", "Notifications", "Choose which emails go out: a monthly summary, notices when something is due, and schedule reminders.")
+        : T("notifications", ["#my-notices", "#view-notifications"], "Notifications", "The reminder emails that come to you."));
+    }
+    steps.push(T(null, "#global-search", "Search", "Find anything in the building, or any page, by typing here. Press / to jump to it."));
+    steps.push(T(null, "#user-btn", "Your account", "Change your name, phone or email, or sign out."));
+    if (guideSteps().length) {
+      steps.push(T("", "#guide", "Getting started", board
+        ? "What is left to set up the building. Each step ticks itself off once it is done, and its button goes where it is done."
+        : "What is left for you to do. Each step ticks itself off once it is done."));
+      steps.push(T(null, ["#sidenav [data-nav-guide]", "#menu-open"], "Your progress", "How far along you are shows at the foot of the menu, with this tour to take again."));
+    }
+    return steps;
+  }
+  let tour = null;
+  function tourGo(path) {
+    if (path === null) return;
+    // route() leaves Home's address alone, so Home is opened directly.
+    if (path === "") {
+      if (viewAs === "owner") { viewAs = "board"; renderBilling(); }
+      if (currentView !== "dashboard") showView("dashboard");
+      return;
+    }
+    try { history.pushState(null, "", "/" + path + location.search); } catch (e) { /* file:// */ }
+    route();
+  }
+  function tourTarget(step) {
+    for (const sel of [].concat(step.target || [])) {
+      const el = document.querySelector(sel);
+      if (el && el.getClientRects().length && el.getBoundingClientRect().width > 0) return el;
+    }
+    return null;
+  }
+  function startTour() {
+    if (adminOnly()) return;
+    closeUserMenu(false);
+    // Getting started shows at the end, even when everything on it is done.
+    guideSave({ restarted: true, toured: guideState().toured });
+    tour = { steps: tourSteps(), i: 0, el: null };
+    $("tour-mask").hidden = false;
+    $("tour-card").hidden = false;
+    document.addEventListener("keydown", tourKey, true);
+    window.addEventListener("resize", placeTour);
+    window.addEventListener("scroll", placeTour, true);
+    showTourStep();
+  }
+  function showTourStep() {
+    const step = tour.steps[tour.i], n = tour.steps.length;
+    tourGo(step.path);
+    $("tour-count").textContent = "Step " + (tour.i + 1) + " of " + n;
+    $("tour-title").textContent = step.title;
+    $("tour-text").textContent = step.text;
+    $("tour-back").hidden = tour.i === 0;
+    $("tour-next").textContent = tour.i === n - 1 ? "Finish" : "Next";
+    tour.el = null;
+    placeTour();
+    requestAnimationFrame(() => {
+      if (!tour) return;
+      const el = tourTarget(step);
+      if (el && !el.closest(".sidenav, .topbar")) {
+        const b = el.getBoundingClientRect();
+        if (b.top < 70 || b.bottom > innerHeight - 16) el.scrollIntoView({ block: b.height < innerHeight - 200 ? "center" : "start" });
+      }
+      tour.el = el;
+      placeTour();
+      $("tour-title").focus();
+    });
+  }
+  // The ring goes round the step's part of the page, and the card beside it
+  // where it covers nothing: below, above, right, left, else the corner.
+  // With nothing to ring the card sits in the middle over a dimmed page. On
+  // a phone the stylesheet puts the card at the bottom.
+  function placeTour() {
+    if (!tour) return;
+    const el = tour.el, ring = $("tour-ring"), card = $("tour-card");
+    $("tour-mask").classList.toggle("dim", !el);
+    ring.hidden = !el;
+    let r = null;
+    if (el) {
+      const b = el.getBoundingClientRect(), pad = 6;
+      r = { left: Math.max(4, b.left - pad), top: Math.max(4, b.top - pad),
+        right: Math.min(innerWidth - 4, b.right + pad), bottom: Math.min(innerHeight - 4, b.bottom + pad) };
+      Object.assign(ring.style, { left: r.left + "px", top: r.top + "px",
+        width: Math.max(0, r.right - r.left) + "px", height: Math.max(0, r.bottom - r.top) + "px" });
+    }
+    const cw = card.offsetWidth, ch = card.offsetHeight, m = 16;
+    const clampX = (x) => Math.min(Math.max(m, x), innerWidth - cw - m);
+    const clampY = (y) => Math.min(Math.max(m, y), innerHeight - ch - m);
+    const fits = (p) => p.x >= m && p.y >= m && p.x + cw <= innerWidth - m && p.y + ch <= innerHeight - m;
+    const clear = (p) => !r || p.x >= r.right || p.x + cw <= r.left || p.y >= r.bottom || p.y + ch <= r.top;
+    const corner = { x: innerWidth - cw - m, y: innerHeight - ch - m };
+    const pos = !r ? { x: (innerWidth - cw) / 2, y: (innerHeight - ch) / 2 }
+      : [{ x: clampX(r.left), y: r.bottom + 12 }, { x: clampX(r.left), y: r.top - ch - 12 },
+        { x: r.right + 12, y: clampY(r.top) }, { x: r.left - cw - 12, y: clampY(r.top) }, corner]
+        .find((p) => fits(p) && clear(p)) || corner;
+    card.style.left = Math.max(m, pos.x) + "px";
+    card.style.top = Math.max(m, pos.y) + "px";
+  }
+  function tourKey(e) {
+    if (!tour) return;
+    // Nothing underneath reacts to a key while the tour runs.
+    e.stopPropagation();
+    if (e.key === "Escape") { e.preventDefault(); endTour(); return; }
+    if (e.key === "Tab") {
+      const stops = [...$("tour-card").querySelectorAll("button")].filter((b) => !b.hidden);
+      const at = stops.indexOf(document.activeElement);
+      const next = e.shiftKey ? (at <= 0 ? stops.length - 1 : at - 1) : (at + 1) % stops.length;
+      e.preventDefault();
+      stops[next].focus();
+    }
+  }
+  function endTour() {
+    if (!tour) return;
+    tour = null;
+    document.removeEventListener("keydown", tourKey, true);
+    window.removeEventListener("resize", placeTour);
+    window.removeEventListener("scroll", placeTour, true);
+    $("tour-mask").hidden = true;
+    $("tour-ring").hidden = true;
+    $("tour-card").hidden = true;
+    guideSave(Object.assign(guideState(), { toured: 1 }));
+    tourGo("");
+    renderGuide();
+    const h = $("guide").hidden ? $("page-title") : $("guide-h");
+    h.setAttribute("tabindex", "-1");
+    h.focus();
+  }
+  $("tour-next").addEventListener("click", () => {
+    if (tour.i === tour.steps.length - 1) { endTour(); return; }
+    tour.i++;
+    showTourStep();
+  });
+  $("tour-back").addEventListener("click", () => { tour.i = Math.max(0, tour.i - 1); showTourStep(); });
+  $("tour-skip").addEventListener("click", endTour);
 
   function renderDashboard() {
     renderGuide();
@@ -2419,7 +2616,6 @@
       (list.length > 1 ? list.map((b) => '<button type="button" class="user-item" role="menuitemradio" data-building="' +
         esc(b.id) + '" aria-checked="' + (b.id === here) + '">' + TICK + esc(b.name) + "</button>").join("") : "") +
       (me ? sep + '<button type="button" class="user-item" role="menuitem" data-account>Your account</button>' : "") +
-      (guideSteps().length ? (me ? "" : sep) + '<button type="button" class="user-item" role="menuitem" data-guide>Getting started</button>' : "") +
       (admin ? (me ? "" : sep) + '<a class="user-item" role="menuitem" href="/admin" data-route>Admin</a>' : "") +
       (signOut ? sep + '<button type="button" class="user-item user-signout" role="menuitem" data-signout>Sign out</button>' : "");
   }
@@ -2443,15 +2639,6 @@
     if (other) { closeUserMenu(true); openBuilding(other.dataset.building); return; }
     if (e.target.closest("a[data-route]")) { closeUserMenu(false); return; }
     if (e.target.closest("[data-account]")) { closeUserMenu(true); openMeModal(); }
-    if (e.target.closest("[data-guide]")) {
-      closeUserMenu(false);
-      // Start again: shown even when everything is done, and the pages to
-      // look at count only once looked at again.
-      guideSave({ restarted: true });
-      showView("dashboard");
-      $("guide-h").setAttribute("tabindex", "-1");
-      $("guide-h").focus();
-    }
   });
   // Arrow keys move through the menu, Escape closes it and hands focus back,
   // and Tab or a click anywhere else closes it. It does not close on losing
@@ -2724,9 +2911,9 @@
   function payButtons(i) {
     if (i.status === "processing") return invoiceBadge(i);
     if (i.status !== "open") return "";
-    return '<button type="button" class="btn btn-primary" data-bill="bank" data-inv="' + i.id + '">Pay by bank</button>' +
-      (cardRates().enabled ? '<button type="button" class="btn" data-bill="card" data-inv="' + i.id + '">Pay by card, ' +
-        esc(fmtCents(cardTotal(i.amount_cents))) + "</button>" : "");
+    return '<button type="button" class="btn btn-primary" data-bill="bank" data-inv="' + i.id + '">Pay ' + esc(fmtCents(i.amount_cents)) + " by bank</button>" +
+      (cardRates().enabled ? '<button type="button" class="btn" data-bill="card" data-inv="' + i.id + '">Pay ' +
+        esc(fmtCents(cardTotal(i.amount_cents))) + " by card</button>" : "");
   }
   function sortHead(sort, key, label, cls) {
     return '<th scope="col"' + (cls ? ' class="' + cls + '"' : "") + ' data-sort="' + key + '" aria-sort="' +
@@ -2890,8 +3077,8 @@
       "</dl>" +
       (pay.length ? '<div class="bill-actions sum-actions">' +
         '<button type="button" class="btn btn-primary" data-bill="bank" data-invs="' + ids + '">Pay ' + esc(fmtCents(payTotal)) + " by bank</button>" +
-        (cardRates().enabled ? '<button type="button" class="btn" data-bill="card" data-invs="' + ids + '">Pay by card, ' +
-          esc(fmtCents(cardTotal(payTotal))) + "</button>" : "") + "</div>" : "") +
+        (cardRates().enabled ? '<button type="button" class="btn" data-bill="card" data-invs="' + ids + '">Pay ' +
+          esc(fmtCents(cardTotal(payTotal))) + " by card</button>" : "") + "</div>" : "") +
       "</section>";
   }
 
@@ -4311,7 +4498,7 @@
   function showView(name) {
     currentView = name;
     guideSeen(name);
-    if (name === "dashboard") renderGuide();
+    renderGuide();
     const key = name === "billing" && canSwitch() && ownerView() ? "mine" : name;
     document.querySelectorAll(".tab").forEach((t) => {
       const on = t.dataset.tab === key;
@@ -5264,6 +5451,8 @@
       route();
       doneLoading();
       await finishReturn(back);
+      // The first time someone opens their building, the tour starts.
+      if (!demoMode && !back && SESSION.role && SESSION.role.first && !guideState().toured) startTour();
     } catch (e) {
       doneLoading();
       fail(e);

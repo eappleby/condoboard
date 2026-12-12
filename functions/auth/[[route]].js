@@ -123,8 +123,11 @@ async function me(env, request) {
     // own board, never a superadmin looking in.
     secrets: !!(who && who.board && !who.guest && secretsReady(env)),
     guest: !!(who && who.guest),
+    // first: this person has never opened this building before, so the
+    // site starts its tour.
     role: who ? { board: who.board, manager: who.manager, owner: who.owner, reader: who.reader, name: who.name,
-      member_id: who.memberId, unit_id: who.unitId, reason: who.reason || null } : null,
+      member_id: who.memberId, unit_id: who.unitId, reason: who.reason || null,
+      first: !!(who.memberId && !who.signedIn && !who.guest) } : null,
   }, 200, ctx.id.setCookies);
 }
 
