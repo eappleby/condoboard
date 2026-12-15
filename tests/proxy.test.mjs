@@ -131,7 +131,7 @@ before(async () => {
     if (url.includes("/rest/v1/signup_requests") && bearer === "service-key") return Response.json([{ id: "r1", building_name: "Third House", status: "pending" }]);
     if (/\/rest\/v1\/buildings\?id=eq\./.test(url) && bearer === "service-key" && init.method === "PATCH") return Response.json([{ id: B2, ...body }]);
 
-    upstream.push({ url, method: init.method, headers: Object.fromEntries(new Headers(init.headers)) });
+    upstream.push({ url, method: init.method, headers: Object.fromEntries(new Headers(init.headers)), raw: init.body });
     if (restRows && url.includes("/rest/v1/")) return Response.json(restRows);
     return Response.json({ ok: true });
   };
@@ -226,6 +226,20 @@ test("a board member reads everything and writes everything but billing", async 
   }
   assert.equal((await call("mitch@x.com", "PATCH", "rest/v1/billing_settings?id=eq.1"))[0], 403);
   assert.equal(upstream.length, 4);
+});
+
+test("any board member may choose who manages billing, and change nothing else with it", async () => {
+  const hand = (email, body, opts = {}) => call(email, "PATCH", "rest/v1/billing_settings?id=eq.1", { body: JSON.stringify(body), ...opts });
+  assert.equal((await hand("mitch@x.com", { manager_person_id: "m9" }))[0], 200);
+  assert.equal(new TextDecoder().decode(upstream.at(-1).raw), '{"manager_person_id":"m9"}', "the body is passed on as sent");
+  for (const body of [{ manager_person_id: null }, { manager_person_id: "" }, { manager_person_id: "m9", enabled: true }, [{ manager_person_id: "m9" }], { enabled: true }]) {
+    assert.equal((await hand("mitch@x.com", body))[0], 403, JSON.stringify(body));
+  }
+  assert.equal((await call("mitch@x.com", "PATCH", "rest/v1/billing_plans?id=eq.1", { body: '{"manager_person_id":"m9"}' }))[0], 403, "only billing_settings");
+  assert.equal((await call("mitch@x.com", "POST", "rest/v1/billing_settings", { body: '{"manager_person_id":"m9"}' }))[0], 403, "only a PATCH");
+  assert.equal((await hand("ali@x.com", { manager_person_id: "m9" }))[0], 403, "not a resident");
+  const e = { ...env, SUPERADMIN_EMAILS: "boss@x.com" };
+  assert.equal((await hand("boss@x.com", { manager_person_id: "m9" }, { e, cookies: { smb_building: B1 } }))[0], 403, "not the platform admin");
 });
 
 test("while nobody holds banking, every board member may set billing up, but no resident", async () => {

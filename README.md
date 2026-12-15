@@ -136,7 +136,7 @@ sample data and nothing is saved.
   emails. Any board member can see all of it. Only the person
   chosen as Managed by on Billing, Settings can change it, or, until
   someone is chosen, any board member, so the board can set billing up.
-  See Billing below.
+  Any board member can always change who that is. See Billing below.
 * **An owner's page.** A summary on top: the owners, the apartment, the
   balance due, and the next payment with its due date, with "Pay $X by
   bank" and "Pay $Y by card" for everything open, the card total
@@ -699,10 +699,12 @@ How billing behaves:
 * **Paid another way.** Open the invoice, say how it was paid and press
   Record payment.
 * **Who manages it.** Billing, Settings, Managed by. Pick a board member.
-  Once someone is chosen, Nobody is no longer offered. If they leave the
-  board, every board member can change billing until someone is chosen. Every board member is emailed
-  when the manager changes or is removed, but not when the first one is
-  chosen.
+  Once someone is chosen, Nobody is no longer offered. Any board member can
+  choose someone else, so the building is never stuck when its manager is
+  away, but that is all they can change there. If the manager leaves the
+  board, every board member can change billing until someone is chosen.
+  Every board member is emailed when the manager changes or is removed, but
+  not when the first one is chosen.
 * **Refunds and disputes.** Refund in Stripe. The invoice opens again here.
   A bank dispute does the same and cannot be contested.
 

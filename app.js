@@ -3665,10 +3665,17 @@
     if (m) $("bf-manager").querySelector('option[value=""]').remove();
     renderStripe();
     $("bf-manager-line").textContent = m
-      ? m.name + " can change billing. Every board member is emailed if that changes."
+      ? m.name + " can change billing. Any board member can choose someone else, and every board member is emailed."
       : "Until someone is chosen, every board member can change billing.";
     lockForm("billing-form", !isManager());
+    // Any board member may hand billing on, and change nothing else, so the
+    // building is not stuck when its manager is away. Evan, 2026-12-15. The
+    // proxy allows exactly this, in handsOn().
+    const hand = handsOnBilling();
+    if (hand) $("bf-manager").disabled = false;
+    $("bf-submit").classList.toggle("manager-only", !hand);
   }
+  function handsOnBilling() { return !isManager() && !reader() && !(SESSION && SESSION.guest) && !!managerMember(); }
 
   // Where the building's payments go. The billing function says, in ME.
   function renderStripe() {
@@ -3747,7 +3754,9 @@
 
   $("billing-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const row = { enabled: $("bf-on").checked, cards_enabled: $("bf-cards").checked, manager_person_id: $("bf-manager").value || null };
+    const row = handsOnBilling() ? { manager_person_id: $("bf-manager").value }
+      : { enabled: $("bf-on").checked, cards_enabled: $("bf-cards").checked, manager_person_id: $("bf-manager").value || null };
+    if (handsOnBilling() && row.manager_person_id === managerMember().id) { toast("Nothing to save."); return; }
     if (row.enabled && !S.billing.enabled &&
         !confirm("Turn billing on? Invoices are emailed, and apartments on autopay are debited on each due date.")) return;
     const was = (managerMember() || {}).id || null;

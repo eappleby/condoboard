@@ -13,7 +13,8 @@
 //
 // How much is reachable depends on who is signed in. See _role.js. A board
 // member reaches all of it, but only the person responsible for banking may
-// change a billing table. A resident or an owner, who is on People but not
+// change a billing table, except that any board member may choose who that
+// is (handsOn below). A resident or an owner, who is on People but not
 // on the board, may read the tables in READER_TABLES and nothing else, and
 // change nothing but the done state of a responsibility, which the database
 // keeps to the ones they hold. An owner also reaches the billing function,
@@ -98,8 +99,15 @@ export async function onRequest({ request, env, params, waitUntil }) {
   if ((billing || BILLING_TABLE.test(target.pathname)) && !who.building.billing) {
     return text(403, "Billing is not switched on for " + who.building.name + ".", cookies);
   }
+  // Any board member may hand billing to another board member, and change
+  // nothing else, so a building is not stuck when its manager is away. The
+  // board is emailed. Evan's rule, 2026-12-15. Not the platform admin.
+  let sent = null;
   if (BILLING_TABLE.test(target.pathname) && !reading && !who.manager) {
-    return text(403, "Only the person responsible for banking can change billing.", cookies);
+    sent = await request.arrayBuffer();
+    if (!handsOn(target, request.method, sent, who)) {
+      return text(403, "Only the person responsible for banking can change billing.", cookies);
+    }
   }
   const secrets = SECRETS.test(target.pathname);
   if (secrets) {
@@ -138,7 +146,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
   }
 
   const init = { method: request.method, headers, redirect: "manual" };
-  if (!reading) init.body = await request.arrayBuffer();
+  if (!reading) init.body = sent || await request.arrayBuffer();
   if (secrets && !reading && request.method !== "DELETE") {
     // Encrypt each password before it leaves for the database.
     let rows;
@@ -183,4 +191,15 @@ export async function onRequest({ request, env, params, waitUntil }) {
     return new Response(JSON.stringify(rows), { status: resp.status, headers: out });
   }
   return new Response(resp.body, { status: resp.status, headers: out });
+}
+
+// A change of who manages billing alone: a PATCH of billing_settings whose
+// body names a person and nothing else. The database counts that person only
+// while they are on this building's board.
+function handsOn(target, method, body, who) {
+  if (method !== "PATCH" || target.pathname !== "/rest/v1/billing_settings" || !who.board || who.guest) return false;
+  let row;
+  try { row = JSON.parse(new TextDecoder().decode(body)); } catch { return false; }
+  return !!row && typeof row === "object" && !Array.isArray(row) &&
+    Object.keys(row).length === 1 && typeof row.manager_person_id === "string" && row.manager_person_id !== "";
 }

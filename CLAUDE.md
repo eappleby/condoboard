@@ -449,7 +449,14 @@ the board, every board member counts as the manager, in `_role.js` and in
 the billing function's `whoFor()` alike, so a new building's board can
 choose its holder and connect its Stripe account without the platform
 admin. Evan set this rule on 2026-12-14. Once a holder exists only they
-manage billing. `manager_task_id` is a dead column: the migration copied
+manage billing, with one exception from 2026-12-15: any board member, not
+a resident or owner and not the platform admin, may change who the holder
+is, so the building is not stuck when the holder is away. The proxy's
+`handsOn()` lets a non-manager through to `billing_settings` only for a
+PATCH whose body is exactly `{manager_person_id: "<id>"}`, never null. On
+Billing, Settings, `handsOnBilling()` leaves Managed by and Save open for
+them while the rest stays locked, and the save sends that one field. The
+board is emailed as for any change. `manager_task_id` is a dead column: the migration copied
 each building's holder into `manager_person_id` and then cleared it.
 `manager_member_id` is the holder the board was last told about.
 `billing_claim_manager(building)` updates it and answers `changed` to exactly one
