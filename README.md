@@ -76,11 +76,13 @@ sample data and nothing is saved.
   and search without Accounts, and Billing only with an apartment of their
   own. On a narrow screen it opens from the menu button.
 * **Getting started.** A checklist on Home of what someone new has to
-  do, for their role: the board's setup of the building, an owner's bank
+  do, for their role: the board's setup of the building, starting with its
+  apartments, an owner's bank
   account and autopay, and the pages that are a resident's own. Each step
-  ticks itself off once it is done, and has a button to the page where it
-  is done. Hide puts it away. The foot of the menu shows how far along it
-  is, which opens it again, and Take the tour.
+  ticks itself off once it is done, and has an arrow to the page where it
+  is done. Across the top: how many are done, a progress bar, and the next
+  step, which goes there too. Hide steps folds the list away and keeps the
+  bar. The foot of the menu has Take the tour.
 * **The tour.** A guided walk through the site for the person's role, one
   part of a page at a time, with Back, Next and Skip. It starts the first
   time someone opens their building.
@@ -128,9 +130,10 @@ sample data and nothing is saved.
   per apartment, a next due date, payment terms (on the due date, or Net
   5, 10, 15 or 30, which is how many days ahead the invoice goes out) and
   an optional automatic increase. One time invoices are added by hand. New
-  due dates start on the 1st of next month. An apartment's owners and
-  number are the people tied to it on the People tab, so editing someone
-  there updates billing and its emails. Any board member can see all of it. Only the person
+  due dates start on the 1st of next month. Billing lists the building's
+  apartments from the Apartments page. An apartment's owners are the people
+  tied to it, so editing someone on the People tab updates billing and its
+  emails. Any board member can see all of it. Only the person
   chosen as Managed by on Billing, Settings can change it, or, until
   someone is chosen, any board member, so the board can set billing up.
   See Billing below.
@@ -164,7 +167,14 @@ sample data and nothing is saved.
   building who are not on the board. They cannot hold roles but can be put
   on schedules, so they get those reminders. A person's picture comes from
   Gravatar when their email has one, and is otherwise the first letter of
-  their name.
+  their name. A person's apartment is chosen from the Apartments list.
+* **Apartments.** The board's list of the building's apartments, named as
+  the building names them, such as 5, 1R or 30-B, and listed in that order
+  with the people in each. Add apartment takes several at once, separated
+  by commas. Renaming one renames it for everyone in it, on schedule rows
+  and in billing. One can be removed while nobody lives in or owns it and
+  it has no invoices. Each apartment has its billing record from the
+  moment it is added. Residents and owners do not see this page.
 * **Fixtures.** What the building uses and what to buy when something is
   replaced: paint colours with swatches, light fittings, hardware, the
   intercom, appliances. Each one can carry a picture, uploaded or linked,
@@ -747,8 +757,9 @@ live project. You need Docker Desktop, the Supabase CLI and Node.
    a building's People works, and so does the one in `SUPERADMIN_EMAILS`.
    The database is at http://127.0.0.1:54323.
 
-`supabase db reset` starts the database again from the migrations. `supabase
-stop` stops it all and keeps the data. A picture uploaded to a fixture does
+`supabase migration up` applies migrations added since the stack
+started, and keeps the data. `supabase db reset` starts the database again
+from the migrations. `supabase stop` stops it all and keeps the data. A picture uploaded to a fixture does
 not show locally, because the page writes its address with the live
 project's address from `config.js`.
 

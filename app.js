@@ -120,8 +120,12 @@
 
     // Billing. Three sample apartments, one repeating charge, and invoices
     // in every state.
-    const units = ["Sample Owner One", "Sample Owner Two", "Sample Owner Three"].map((name, i) => ({
-      id: uid(), name, apartment: String(i + 1), position: i, autopay: i === 1,
+    // The building's apartments, each with its billing record, as the
+    // database's apartments_after() makes them.
+    const apartments = ["1", "2", "3", "4", "5", "6"].map((name) => ({ id: uid(), name }));
+    const units = apartments.map((a, i) => ({
+      id: uid(), name: ["Sample Owner One", "Sample Owner Two", "Sample Owner Three"][i] || "",
+      apartment: a.name, apartment_id: a.id, position: i, autopay: i === 1,
       pm_id: i === 1 ? "demo" : null, pm_label: i === 1 ? "Sample Bank checking x4321" : null,
     }));
     members[0].billing_unit_id = units[0].id;
@@ -132,7 +136,7 @@
     const plans = [{ id: uid(), name: "Sample common charges", frequency: "monthly", first_due: d(-50),
       issue_days_before: 10, ends_on: null, increase_percent: 2.2, next_increase_on: d(200), active: true,
       increase_months: 12, increase_kind: "percent", increase_cents: null, increase_starts_on: d(200) }];
-    const planAmounts = units.map((u, i) => ({ id: uid(), plan_id: plans[0].id, unit_id: u.id, amount_cents: 40000 + i * 5000 }));
+    const planAmounts = units.slice(0, 3).map((u, i) => ({ id: uid(), plan_id: plans[0].id, unit_id: u.id, amount_cents: 40000 + i * 5000 }));
     let num = 1000;
     const inv = (u, days, status, extra) => Object.assign({
       id: uid(), number: ++num, unit_id: units[u].id, plan_id: plans[0].id, description: "Sample common charges",
@@ -156,13 +160,13 @@
       manager_person_id: members[1].id };
 
     return { members, roles, vendors, contacts, tasks, links, accounts, settings, schedules, scheduleSlots,
-      slotRanges, slotPeople, secrets, fixtures, units, plans, planAmounts, invoices, payments, billing };
+      slotRanges, slotPeople, secrets, fixtures, units, plans, planAmounts, invoices, payments, billing, apartments };
   }
 
   const TABLE = {
     members: "board_members", roles: "board_roles", vendors: "vendors",
     tasks: "responsibilities", links: "links", accounts: "accounts",
-    settings: "reminder_settings",
+    settings: "reminder_settings", apartments: "apartments",
     schedules: "schedules", scheduleSlots: "schedule_slots", fixtures: "fixtures",
     contacts: "vendor_contacts", slotRanges: "schedule_slot_ranges", slotPeople: "schedule_slot_people",
     secrets: "account_secrets",
@@ -199,7 +203,7 @@
     return {
       async load() {
         const [members, vendors, tasks, links, accounts, settings, schedules, scheduleSlots, fixtures, roles, contacts,
-          slotRanges, slotPeople, secrets] = await Promise.all([
+          slotRanges, slotPeople, secrets, apartments] = await Promise.all([
           q(client.from(TABLE.members).select("*").order("name")),
           q(client.from(TABLE.vendors).select("*").order("name")),
           q(client.from(TABLE.tasks).select("*").order("due_date", { ascending: true, nullsFirst: false })),
@@ -217,10 +221,11 @@
           q(client.from(TABLE.slotPeople).select("*").order("position")).catch(() => []),
           // Empty without the proxy, since the anon key cannot read this table.
           secretsAvailable && !reader() ? q(client.from(TABLE.secrets).select("*")).catch(() => []) : Promise.resolve([]),
+          reader() ? Promise.resolve([]) : q(client.from(TABLE.apartments).select("*")).catch(() => []),
         ]);
         return Object.assign({
           members, roles, vendors, contacts, tasks, links, accounts,
-          settings: settings[0] || null, schedules, scheduleSlots, fixtures, slotRanges, slotPeople, secrets,
+          settings: settings[0] || null, schedules, scheduleSlots, fixtures, slotRanges, slotPeople, secrets, apartments,
         }, billingAvailable && !reader() ? await this.loadBilling() : {});
       },
       // The billing tables, which only the proxy can read. Loaded again
@@ -285,7 +290,7 @@
   // ------------------------------------------------------------------
   // State and helpers
   // ------------------------------------------------------------------
-  let S = { members: [], roles: [], vendors: [], contacts: [], tasks: [], links: [], accounts: [],
+  let S = { members: [], roles: [], vendors: [], contacts: [], tasks: [], links: [], accounts: [], apartments: [],
     settings: null, schedules: [], scheduleSlots: [], slotRanges: [], slotPeople: [], secrets: [], fixtures: [],
     units: [], plans: [], planAmounts: [], invoices: [], payments: [], billing: null };
   const $ = (id) => document.getElementById(id);
@@ -360,6 +365,7 @@
     document.body.classList.toggle("read-only", ro);
     const hide = (tab, off) => document.querySelectorAll('.tab[data-tab="' + tab + '"]').forEach((t) => { t.hidden = off; });
     hide("accounts", ro);
+    hide("apartments", ro);
     hide("notifications", !seesNotices());
     syncNavGroups();
   }
@@ -550,6 +556,7 @@
     if (adminOnly()) return steps;
     if (me) add("Add your phone number", me.phone, "account", "Your account");
     if (!reader()) {
+      add("Add the building's apartments", S.apartments.length, "apartments", "Apartments");
       add("Add the board's roles and who holds each", S.roles.some((r) => r.member_id), "people", "People");
       add("Invite your board, owners and residents",
         S.members.some((m) => m.id !== myId() && (m.invited_at || m.signed_in_at)), "people", "People");
@@ -561,7 +568,7 @@
         add("Choose who manages billing", managerMember(), "billing/settings", "Billing settings");
         add("Connect the building's Stripe account", demoMode || (ME && ME.stripe && (ME.stripe.connected || ME.stripe.legacy)),
           "billing/settings", "Billing settings");
-        add("Add the apartments and their owners", (S.units || []).length, "billing", "Apartments");
+        add("Add each apartment's owners", (S.units || []).some((u) => peopleOfUnit(u.id).length), "billing", "Billing");
       }
     } else {
       if (myTasks().length) add("See the responsibilities you hold", seen.tasks, "tasks", "Responsibilities");
@@ -574,57 +581,53 @@
     }
     return steps;
   }
-  // The foot of the menu shows how far along Getting started is, while
-  // anything is left, and always has Take the tour. Evan asked for both
-  // there on 2026-12-11.
-  function renderNavGuide(steps, done) {
-    const left = steps.length && done < steps.length;
-    document.querySelectorAll("[data-nav-guide]").forEach((box) => {
-      box.hidden = adminOnly() || !steps.length;
-      box.querySelector("[data-guide-open]").hidden = !left;
-      box.querySelector("[data-guide-count]").textContent = done + " of " + steps.length;
-      box.querySelector("[data-guide-fill]").style.width = (steps.length ? Math.round(100 * done / steps.length) : 0) + "%";
-    });
+  // The foot of the menu has Take the tour. Getting started on Home shows how
+  // far along it is, as a bar with the next step beside it, and each step
+  // left has an arrow to where it is done. Evan moved the progress from the
+  // menu to Home on 2026-12-15. Hiding only folds the steps away.
+  function renderNavGuide() {
+    document.querySelectorAll("[data-nav-guide]").forEach((box) => { box.hidden = adminOnly(); });
   }
-  document.querySelectorAll("[data-guide-open]").forEach((b) => b.addEventListener("click", () => {
-    closeSidebar();
-    const st = guideState();
-    delete st.hidden;
-    guideSave(st);
-    tourGo("");
-    renderGuide();
-    $("guide-h").setAttribute("tabindex", "-1");
-    $("guide-h").focus();
-  }));
   document.querySelectorAll("[data-guide-tour]").forEach((b) => b.addEventListener("click", () => { closeSidebar(); startTour(); }));
+  const GUIDE_ARROW = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   function renderGuide() {
     const steps = guideSteps();
     const done = steps.filter((x) => x.done).length;
-    renderNavGuide(steps, done);
+    renderNavGuide();
     const st = guideState();
-    $("guide").hidden = !steps.length || !!st.hidden || (done === steps.length && !st.restarted);
+    $("guide").hidden = !steps.length || (done === steps.length && !st.restarted);
     if ($("guide").hidden) return;
-    $("guide-count").textContent = done + " of " + steps.length + " done";
+    $("guide-count").textContent = done + " of " + steps.length;
+    $("guide-bar").setAttribute("aria-valuemax", steps.length);
+    $("guide-bar").setAttribute("aria-valuenow", done);
+    $("guide-fill").style.width = Math.round(100 * done / steps.length) + "%";
+    const next = steps.find((x) => !x.done);
+    $("guide-next").innerHTML = next
+      ? 'Next step: <button type="button" class="guide-next-go" data-guide-go="' + esc(next.path) + '">' + esc(next.title) + "</button>"
+      : "All done.";
+    const open = !st.hidden;
+    $("guide-list").hidden = !open;
+    $("guide-toggle").textContent = open ? "Hide steps" : "Show steps";
+    $("guide-toggle").setAttribute("aria-expanded", String(open));
     $("guide-list").innerHTML = steps.map((x, i) =>
       '<li class="guide-step' + (x.done ? " done" : "") + '"><span class="guide-mark" aria-hidden="true">' +
       (x.done ? '<svg viewBox="0 0 16 16" focusable="false"><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' : i + 1) +
       '</span><span class="guide-title">' + esc(x.title) + (x.done ? '<span class="visually-hidden">, done</span>' : "") + "</span>" +
-      (x.done ? "" : '<button type="button" class="btn" data-guide-go="' + esc(x.path) + '">' + esc(x.label) +
-        '<span class="visually-hidden">: ' + esc(x.title) + "</span></button>") + "</li>").join("");
+      (x.done ? "" : '<button type="button" class="guide-go" data-guide-go="' + esc(x.path) + '" aria-label="' +
+        esc(x.title + ", on " + x.label) + '">' + GUIDE_ARROW + "</button>") + "</li>").join("");
   }
-  $("guide-list").addEventListener("click", (e) => {
+  $("guide").addEventListener("click", (e) => {
     const b = e.target.closest("[data-guide-go]");
     if (!b) return;
     if (b.dataset.guideGo === "account") { openMeModal(); return; }
     try { history.pushState(null, "", "/" + b.dataset.guideGo + location.search); } catch (err) { /* file:// */ }
     route();
   });
-  $("guide-hide").addEventListener("click", () => {
+  $("guide-toggle").addEventListener("click", () => {
     const st = guideState();
-    delete st.restarted;
-    guideSave(Object.assign(st, { hidden: true }));
+    if (st.hidden) delete st.hidden; else st.hidden = true;
+    guideSave(st);
     renderGuide();
-    toast("Getting started at the foot of the menu brings it back.");
   });
 
   // ---------------- the tour ----------------
@@ -650,6 +653,10 @@
       T("schedules", ["#schedule-list > *", "#btn-new-schedule", "#view-schedules"], "Schedules", board
         ? "Rotations like trash, by apartment. The people on duty get a reminder email on the days you choose."
         : "Rotations like trash, by apartment. When it is your turn, a reminder email comes to you."),
+    ];
+    if (board) steps.push(T("apartments", ["#apartment-wrap", "#btn-new-apartment"], "Apartments",
+      "Every apartment in the building. Add them first, since each person's apartment is chosen from this list."));
+    steps.push(
       T("people", board ? ["#btn-invite"] : ["#member-grid"], "People", board
         ? "The board, owners and residents. Invite someone here and they sign in with their email. Roles say who holds what."
         : "Who is on the board, and who lives in the building."),
@@ -658,8 +665,7 @@
         : "The contractors and service companies the building uses, with how to reach them."),
       T(null, ['#tabs .nav-group[data-group="building"]', "#menu-open"], "Building", board
         ? "Fixtures lists the paint colors, fittings and appliances. Accounts keeps the building's utility and city logins, with passwords hidden until someone on the board opens them."
-        : "Fixtures lists the paint colors, fittings and appliances, for repairs and touch ups."),
-    ];
+        : "Fixtures lists the paint colors, fittings and appliances, for repairs and touch ups."));
     if (billingAvailable && board) {
       steps.push(T("billing", "#billing-tabs", "Billing", "Common charges for each apartment: invoices, payments and recurring charges. Settings is where the banking holder connects the building's Stripe account."));
     } else if (billingAvailable && ME && ME.unit) {
@@ -674,9 +680,9 @@
     steps.push(T(null, "#user-btn", "Your account", "Change your name, phone or email, or sign out."));
     if (guideSteps().length) {
       steps.push(T("", "#guide", "Getting started", board
-        ? "What is left to set up the building. Each step ticks itself off once it is done, and its button goes where it is done."
+        ? "What is left to set up the building. Each step ticks itself off once it is done, and its arrow goes where it is done."
         : "What is left for you to do. Each step ticks itself off once it is done."));
-      steps.push(T(null, ["#sidenav [data-nav-guide]", "#menu-open"], "Your progress", "How far along you are shows at the foot of the menu, with this tour to take again."));
+      steps.push(T(null, ["#sidenav [data-nav-guide]", "#menu-open"], "This tour", "Take it again any time from the foot of the menu."));
     }
     return steps;
   }
@@ -1113,6 +1119,7 @@
     renderVendors();
     renderAccounts();
     renderMembers();
+    renderApartments();
     renderFixtures();
     renderSchedules();
     renderSettings();
@@ -1671,6 +1678,112 @@
     } catch (e) { fail(e); }
   });
 
+  // ---------------- apartments ----------------
+  // The building's apartments, added by the board. A person's apartment and
+  // a schedule row's are chosen from this list. The database gives each one
+  // its billing record and carries a new name to the people, the schedule
+  // rows and billing, in apartments_after(). applyApartment() does the same
+  // to the page's copy, so demo mode behaves alike.
+  function sortedApartments() { return S.apartments.slice().sort((a, b) => compareVals(a.name, b.name)); }
+  function sameApt(a, b) { return apartment(a).toLowerCase() === apartment(b).toLowerCase(); }
+  function unitOfApartment(a) { return (S.units || []).find((u) => u.apartment_id === a.id) || null; }
+  function peopleOfApartment(a) {
+    const u = unitOfApartment(a);
+    return S.members.filter((m) => sameApt(m.apartment, a.name) || (u && m.billing_unit_id === u.id))
+      .sort((x, y) => x.name.localeCompare(y.name));
+  }
+  // A select's options: the list, and the value already saved even when it
+  // is not on the list, so opening and saving never loses it.
+  function apartmentOptions(current, emptyLabel) {
+    const cur = apartment(current);
+    const names = sortedApartments().map((a) => a.name);
+    if (cur && !names.some((n) => sameApt(n, cur))) names.push(cur);
+    return '<option value="">' + esc(emptyLabel) + "</option>" + names.map((n) =>
+      '<option value="' + esc(n) + '"' + (cur && sameApt(n, cur) ? " selected" : "") + ">" + esc(n) + "</option>").join("");
+  }
+  function apartmentRemovable(a) {
+    const u = unitOfApartment(a);
+    return !peopleOfApartment(a).length && !(u && S.invoices.some((i) => i.unit_id === u.id));
+  }
+  function renderApartments() {
+    const list = sortedApartments();
+    $("apartment-tbody").innerHTML = list.map((a) =>
+      '<tr class="row-plain" data-apartment="' + a.id + '"><td><button type="button" class="row-open">Apt ' + esc(a.name) + "</button></td>" +
+      "<td>" + esc(peopleOfApartment(a).map((m) => m.name).join(", ")) + "</td></tr>").join("");
+    $("apartment-wrap").hidden = !list.length;
+    $("apartment-empty").hidden = list.length > 0;
+  }
+  function openApartmentModal(a) {
+    $("apf-id").value = a ? a.id : "";
+    $("apf-name").value = a ? a.name : "";
+    $("apartment-modal-title").textContent = a ? "Apt " + a.name : "Add apartments";
+    $("apf-label").firstChild.textContent = a ? "Apartment " : "Apartments ";
+    $("apf-hint").hidden = !!a;
+    $("apf-delete").hidden = !a || !apartmentRemovable(a);
+    openModal("apartment-modal");
+    $("apf-name").focus();
+  }
+  // What the database does after an apartment is added or renamed.
+  function applyApartment(a, oldName) {
+    if (oldName == null) {
+      if (!demoMode) return;
+      const u = S.units.find((x) => !x.apartment_id && sameApt(x.apartment, a.name));
+      if (u) Object.assign(u, { apartment_id: a.id, apartment: a.name });
+      else S.units.push({ id: crypto.randomUUID(), apartment_id: a.id, apartment: a.name, name: "", position: 0, autopay: false });
+      return;
+    }
+    S.members.forEach((m) => { if (sameApt(m.apartment, oldName)) m.apartment = a.name; });
+    S.scheduleSlots.forEach((x) => { if (sameApt(x.responsible, oldName)) x.responsible = a.name; });
+    S.units.forEach((u) => { if (u.apartment_id === a.id) u.apartment = a.name; });
+  }
+  $("apartment-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const id = $("apf-id").value;
+    const a = id && S.apartments.find((x) => x.id === id);
+    const names = [];
+    $("apf-name").value.split(",").map(apartment).filter(Boolean)
+      .forEach((n) => { if (!names.some((x) => sameApt(x, n))) names.push(n); });
+    if (!names.length || (a && names.length > 1)) {
+      toast(a ? "Enter one apartment." : "Enter an apartment.", true); $("apf-name").focus(); return;
+    }
+    const taken = names.filter((n) => S.apartments.some((x) => x !== a && sameApt(x.name, n)));
+    if (taken.length) {
+      toast((taken.length > 1 ? "These apartments are" : "Apt " + taken[0] + " is") + " already on the list" +
+        (taken.length > 1 ? ": " + taken.join(", ") : "") + ".", true);
+      $("apf-name").focus();
+      return;
+    }
+    try {
+      if (a) {
+        const old = a.name;
+        Object.assign(a, (await getStore().update("apartments", a.id, { name: names[0] })) || { name: names[0] });
+        applyApartment(a, old);
+      } else {
+        for (const n of names) {
+          const row = await getStore().insert("apartments", { name: n });
+          S.apartments.push(row);
+          applyApartment(row, null);
+        }
+      }
+      closeModal("apartment-modal");
+      toast("Saved.");
+      if (!a && !demoMode && billingAvailable) await refreshBilling();
+      renderAll();
+    } catch (err) { fail(err); }
+  });
+  $("apf-delete").addEventListener("click", async () => {
+    const a = S.apartments.find((x) => x.id === $("apf-id").value);
+    if (!a || !confirm("Remove Apt " + a.name + "?")) return;
+    try {
+      await getStore().remove("apartments", a.id);
+      S.apartments = S.apartments.filter((x) => x !== a);
+      S.units = S.units.filter((u) => u.apartment_id !== a.id);
+      closeModal("apartment-modal");
+      toast("Removed.");
+      renderAll();
+    } catch (err) { fail(err); }
+  });
+
   // ---------------- member modal ----------------
   // The dialog's title follows its two boxes.
   function memberKind() {
@@ -1687,7 +1800,8 @@
     $("mf-lives").checked = m ? livesHere(m) : true;
     $("mf-id").value = m ? m.id : "";
     $("mf-name").value = m ? m.name : "";
-    $("mf-apartment").value = m ? (m.apartment || "") : "";
+    $("mf-apartment").innerHTML = apartmentOptions(m && m.apartment, "None");
+    $("mf-apartment-hint").hidden = S.apartments.length > 0;
     $("mf-email").value = m ? (m.email || "") : "";
     $("mf-phone").value = m ? (m.phone || "") : "";
     $("mf-delete").hidden = !m;
@@ -1705,7 +1819,7 @@
     const id = $("mf-id").value;
     const row = {
       name: $("mf-name").value.trim(),
-      apartment: $("mf-apartment").value.trim() || null,
+      apartment: $("mf-apartment").value || null,
       email: $("mf-email").value.trim() || null,
       phone: $("mf-phone").value.trim() || null,
       on_board: $("mf-board").checked,
@@ -1846,7 +1960,8 @@
   }
   function openInviteModal() {
     $("invite-form").reset();
-    const units = billingAvailable ? (S.units || []).slice().sort((a, b) => (a.position || 0) - (b.position || 0)) : [];
+    const units = billingAvailable ? sortedUnits() : [];
+    $("iv-apartment").innerHTML = apartmentOptions("", "None");
     $("iv-unit").innerHTML = units.map((u) => '<option value="' + u.id + '">' + esc(unitLabel(u)) + "</option>").join("");
     syncInviteKind();
     openModal("invite-modal");
@@ -1862,7 +1977,7 @@
     try {
       const r = await inviteCall({ name: $("iv-name").value.trim(), email: $("iv-email").value.trim(), kind,
         unit_id: owner && $("iv-unit").value ? $("iv-unit").value : null, lives_here: owner && $("iv-lives").checked,
-        apartment: owner && $("iv-unit").value ? "" : $("iv-apartment").value.trim() });
+        apartment: owner && $("iv-unit").value ? "" : $("iv-apartment").value });
       S.members.push(r.member);
       await hashEmails();
       syncUnits();
@@ -2293,7 +2408,7 @@
         '<div class="slot-body">' +
           '<div class="doc-fields slot-fields">' +
             '<label class="field"><span class="visually-hidden">Row ' + n + ", apartment</span>" +
-              '<input class="input" data-f="responsible" data-i="' + i + '" placeholder="Apartment" value="' + esc(apartment(s.responsible)) + '"></label>' +
+              '<select class="input" data-f="responsible" data-i="' + i + '">' + apartmentOptions(s.responsible, "Apartment") + "</select></label>" +
             '<label class="field"><span class="visually-hidden">Row ' + n + ", description</span>" +
               '<input class="input" data-f="description" data-i="' + i + '" placeholder="Description (optional)" value="' + esc(s.description || "") + '"></label>' +
           "</div>" +
@@ -2685,18 +2800,21 @@
       compareVals(apartment(a.apartment) || null, apartment(b.apartment) || null) || a.name.localeCompare(b.name));
   }
   function peopleOfUnit(id) { return S.members.filter((m) => m.billing_unit_id === id); }
-  // An apartment's owners and number come from the people tied to it, so an
-  // edit on the People tab shows here. The database does the same for its own
-  // copy, through billing_sync_unit(), which the emails read. Keep the two
-  // rules alike: names sorted and joined with a slash, and the lowest
-  // apartment number among them. With nobody tied, an apartment keeps what
-  // it had.
+  // An apartment's owners come from the people tied to it, so an edit on
+  // the People tab shows here, and its number from the Apartments list. The
+  // database does the same for its own copy, through billing_sync_unit(),
+  // which the emails read. Keep the two rules alike: names sorted and joined
+  // with a slash. With nobody tied, an apartment keeps the names it had.
   function syncUnit(u) {
     const people = peopleOfUnit(u.id).filter((m) => String(m.name || "").trim());
     if (people.length) {
       u.name = people.map((m) => m.name.trim())
         .sort((a, b) => (a.toLowerCase() < b.toLowerCase() ? -1 : a.toLowerCase() > b.toLowerCase() ? 1 : 0)).join(" / ");
     }
+    // The number comes from the building's apartments list, as in
+    // billing_sync_unit(). Only a record from before the list goes by its people.
+    const a = u.apartment_id && S.apartments.find((x) => x.id === u.apartment_id);
+    if (a) { u.apartment = a.name; return; }
     const apts = people.map((m) => apartment(m.apartment)).filter(Boolean).sort();
     if (apts.length) u.apartment = apts[0];
   }
@@ -4489,7 +4607,7 @@
     callReminderFunction("force");
   });
 
-  const VIEWS = ["dashboard", "tasks", "vendors", "accounts", "billing", "board", "fixtures", "schedules", "notifications", "admin"];
+  const VIEWS = ["dashboard", "tasks", "vendors", "accounts", "billing", "board", "apartments", "fixtures", "schedules", "notifications", "admin"];
 
   // The tabs appear twice, once in the left menu and once in the phone's
   // menu, so both copies are kept in step. A board member's own apartment
@@ -4568,7 +4686,7 @@
     // billing. An owner's billing is their own apartment.
     if (reader()) {
       if (["billing", "mine", "apartment", "charge", "invoice"].includes(kind)) kind = ownerMode() ? "mine" : "dashboard";
-      else if (kind === "accounts" || kind === "account" || (kind === "notifications" && !seesNotices())) kind = "dashboard";
+      else if (kind === "accounts" || kind === "account" || kind === "apartments" || (kind === "notifications" && !seesNotices())) kind = "dashboard";
     }
     if (!kind) return;
     // "/board" was the People tab's address, and old links still use it.
@@ -4615,6 +4733,9 @@
     if (!a || e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    // A link inside a dialog leaves the dialog.
+    const dlg = a.closest(".modal-backdrop");
+    if (dlg) closeModal(dlg.id);
     try { history.pushState(null, "", a.getAttribute("href")); } catch (err) { /* file:// */ }
     route();
   }, true);
@@ -4694,6 +4815,8 @@
     if (rc) { const r = roleById(rc.dataset.role); if (r) openRoleModal(r); return; }
     const mc = e.target.closest("[data-member]");
     if (mc) { const m = memberById(mc.dataset.member); if (m) openMemberModal(m); return; }
+    const apc = e.target.closest("[data-apartment]");
+    if (apc) { const a = S.apartments.find((y) => y.id === apc.dataset.apartment); if (a) openApartmentModal(a); return; }
     const uc = e.target.closest("[data-unit]");
     if (uc) { const u = unitById(uc.dataset.unit); if (u) openUnitPage(u); return; }
     const ic = e.target.closest("[data-invoice]");
@@ -4704,6 +4827,7 @@
 
   $("btn-new-task").addEventListener("click", () => openTaskModal(null));
   $("btn-new-vendor").addEventListener("click", () => openVendorModal(null));
+  $("btn-new-apartment").addEventListener("click", () => openApartmentModal(null));
   $("btn-new-account").addEventListener("click", () => openAccountModal(null));
   $("btn-new-member").addEventListener("click", () => openMemberModal(null));
   $("btn-new-resident").addEventListener("click", () => openMemberModal(null, true));
@@ -4943,7 +5067,7 @@
   // pages this person can open are offered, read from the menu itself.
   const PAGE_WORDS = { dashboard: ["dashboard", "overview"], tasks: ["to do"], schedules: ["trash", "rotation"],
     billing: ["payments", "invoices", "dues", "charges"], board: ["directory", "residents", "owners", "members"],
-    vendors: ["contractors"], accounts: ["passwords", "logins", "portals", "utilities"], fixtures: ["paint", "colors"],
+    vendors: ["contractors"], apartments: ["units"], accounts: ["passwords", "logins", "portals", "utilities"], fixtures: ["paint", "colors"],
     notifications: ["emails", "reminders"], admin: ["platform"] };
   function searchPages(add) {
     const page = (label, path, sub, more) => add("Page", label, sub, path, more);

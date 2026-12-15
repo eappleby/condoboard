@@ -129,6 +129,7 @@
         <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-directory">Directory<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="nav-items" id="nav-directory" hidden>
           <button class="tab" data-tab="board">People</button>
+          <button class="tab" data-tab="apartments">Apartments</button>
           <button class="tab" data-tab="vendors">Vendors</button>
         </div>
       </div>
@@ -148,7 +149,6 @@
       </div>
     </nav>
     <div class="nav-guide" data-nav-guide hidden>
-      <button type="button" class="nav-guide-open" data-guide-open><span class="nav-guide-label">Getting started <span data-guide-count></span></span><span class="nav-guide-bar" aria-hidden="true"><span data-guide-fill></span></span></button>
       <button type="button" class="nav-guide-tour" data-guide-tour>Take the tour</button>
     </div>
   </aside>
@@ -210,6 +210,7 @@
         <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="side-directory">Directory<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="nav-items" id="side-directory" hidden>
           <button class="tab" data-tab="board">People</button>
+          <button class="tab" data-tab="apartments">Apartments</button>
           <button class="tab" data-tab="vendors">Vendors</button>
         </div>
       </div>
@@ -229,7 +230,6 @@
       </div>
     </nav>
     <div class="nav-guide" data-nav-guide hidden>
-      <button type="button" class="nav-guide-open" data-guide-open><span class="nav-guide-label">Getting started <span data-guide-count></span></span><span class="nav-guide-bar" aria-hidden="true"><span data-guide-fill></span></span></button>
       <button type="button" class="nav-guide-tour" data-guide-tour>Take the tour</button>
     </div>
     <div class="sidebar-foot">
@@ -244,9 +244,10 @@
     <section id="view-dashboard" class="view" aria-label="Dashboard">
       <section class="guide" id="guide" aria-labelledby="guide-h" hidden>
         <div class="guide-head">
-          <h2 id="guide-h">Getting started</h2>
-          <span class="guide-count" id="guide-count"></span>
-          <button type="button" class="btn" id="guide-hide">Hide</button>
+          <h2 id="guide-h">Getting started <span class="guide-count" id="guide-count"></span></h2>
+          <span class="guide-bar" id="guide-bar" role="progressbar" aria-labelledby="guide-h" aria-valuemin="0"><span id="guide-fill"></span></span>
+          <p class="guide-next" id="guide-next"></p>
+          <button type="button" class="guide-toggle" id="guide-toggle" aria-controls="guide-list" aria-expanded="true">Hide steps</button>
         </div>
         <ol class="guide-list" id="guide-list"></ol>
       </section>
@@ -630,6 +631,25 @@
       <div class="card-grid" id="resident-grid"></div>
       <h2 class="group-heading tone-amber" id="owner-heading" hidden>Non-resident owners</h2>
       <div class="card-grid" id="owner-grid"></div>
+    </section>
+
+    <!-- ============ APARTMENTS ============ -->
+    <section id="view-apartments" class="view" aria-label="Apartments" hidden>
+      <div class="section-head">
+        <button class="btn btn-primary" id="btn-new-apartment">Add apartment</button>
+      </div>
+      <div class="table-wrap" id="apartment-wrap">
+        <table class="table" id="apartment-table">
+          <thead>
+            <tr>
+              <th scope="col">Apartment</th>
+              <th scope="col">People</th>
+            </tr>
+          </thead>
+          <tbody id="apartment-tbody"></tbody>
+        </table>
+      </div>
+      <p class="empty-note" id="apartment-empty" hidden>No apartments yet.</p>
     </section>
 
     <!-- ============ FIXTURES ============ -->
@@ -1177,8 +1197,9 @@
         </label>
         <label class="field">
           <span>Apartment</span>
-          <input class="input" id="mf-apartment">
+          <select class="input" id="mf-apartment" aria-describedby="mf-apartment-hint"></select>
         </label>
+        <p class="hint" id="mf-apartment-hint" hidden>No apartments yet. Add them on <a href="/apartments" data-route>Apartments</a>.</p>
         <label class="field">
           <span>Email</span>
           <input class="input" id="mf-email" type="email">
@@ -1296,7 +1317,7 @@
         </label>
         <label class="field" id="iv-apartment-field">
           <span>Apartment</span>
-          <input class="input" id="iv-apartment" maxlength="40">
+          <select class="input" id="iv-apartment"></select>
         </label>
         <div class="modal-actions">
           <span class="spacer"></span>
@@ -1308,6 +1329,29 @@
   </div>
 
   <!-- ============ ROLE MODAL ============ -->
+  <div class="modal-backdrop" id="apartment-modal" role="dialog" aria-modal="true" aria-labelledby="apartment-modal-title" hidden>
+    <div class="modal modal-sm">
+      <div class="modal-head">
+        <h2 id="apartment-modal-title">Add apartments</h2>
+        <button class="btn-close" data-close="apartment-modal" aria-label="Close">Close</button>
+      </div>
+      <form id="apartment-form" class="modal-body">
+        <input type="hidden" id="apf-id">
+        <label class="field">
+          <span id="apf-label">Apartments <span class="req">(required)</span></span>
+          <input class="input" id="apf-name" required autocomplete="off" aria-describedby="apf-hint">
+        </label>
+        <p class="hint" id="apf-hint">Add several at once with commas, such as 1, 2, 3R, 30&#8209;B.</p>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-danger" id="apf-delete" hidden>Remove</button>
+          <span class="spacer"></span>
+          <button type="button" class="btn" data-close="apartment-modal">Cancel</button>
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <div class="modal-backdrop" id="role-modal" role="dialog" aria-modal="true" aria-labelledby="role-modal-title" hidden>
     <div class="modal modal-sm">
       <div class="modal-head">

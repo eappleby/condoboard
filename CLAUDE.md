@@ -265,7 +265,7 @@ Pages Functions take it from the request.
 Tables: `board_members`, `board_roles`, `vendors`, `vendor_contacts`,
 `responsibilities`, `links`, `accounts`, `account_secrets`,
 `reminder_settings`, `notifications_sent`, `schedules`, `schedule_slots`,
-`schedule_slot_ranges`, `schedule_slot_people`, `fixtures`, the seven
+`schedule_slot_ranges`, `schedule_slot_people`, `fixtures`, `apartments`, the seven
 `billing_` tables described under Billing, and `buildings` and
 `signup_requests`. Every table but the last two, `notifications_sent` and
 `billing_events` has `building_id`, not null, defaulting to
@@ -415,10 +415,12 @@ whether autopay is on, never which bank, through `bankLinked()` and
 `yesPill()`. Autopay was asked for on 2026-12-02 and the Bank account
 column on 2026-12-03, both by Evan.
 People are tied to an apartment by `board_members.billing_unit_id`, set on
-the Members tab of the apartment's page. An apartment's owners and number are its people,
+the Members tab of the apartment's page. An apartment's owners are its people,
 by Evan's rule that billing follows what is editable on the site:
-`billing_units.name` is their names sorted and joined with " / ", and
-`apartment` the lowest of their apartment numbers. The trigger
+`billing_units.name` is their names sorted and joined with " / ". Its
+`apartment` is the name of its row in `apartments`, through `apartment_id`
+(see Apartments below). Only a record from before that list, with no
+`apartment_id`, still takes the lowest of its people's apartments. The trigger
 `board_members_sync_units` keeps the database copy in step through
 `billing_sync_unit()`, a security definer function, so an edit by any board
 member updates it, and the emails and Stripe read it. `syncUnit()` in
@@ -862,31 +864,38 @@ a guided tour, and `guideSteps()` builds it by role, each step ticked off
 from the data rather than by the person:
 
 * Anyone on People: a phone number on their own row.
-* The board: a role with a holder, someone else on People invited or signed
-  in, a responsibility, a vendor, any kind of email switched on, and with
-  billing on, a banking holder, a connected Stripe account (or 372's own
-  key) and an apartment.
+* The board, in this order: an apartment on the Apartments page, a role
+  with a holder, someone else on People invited or signed in, a
+  responsibility, a vendor, any kind of email switched on, and with billing
+  on, a banking holder, a connected Stripe account (or 372's own key) and
+  an apartment with an owner tied to it. Apartments come first because a
+  person's apartment is chosen from that list, as Evan asked on 2026-12-15.
 * A resident or an owner: the Responsibilities page when they hold one,
   Schedules when they are on one, and People, each done once opened.
   `showView()` records the pages opened through `guideSeen()`.
 * Anyone tied to an apartment while billing is on: a linked bank and
   autopay, from `ME.unit`.
 
-Each step left has a button to the page where it is done, or Your account.
-It disappears once every step is done, and Hide puts it away. The foot of
-the menu, in `[data-nav-guide]` in both the side menu and the phone menu,
-shows "Getting started 6 of 11" over a thin green bar while anything is
-left, which opens the list on Home again, and always has Take the tour, as
-Evan asked. `renderNavGuide()` draws it, from `renderGuide()`, which
-`showView()` calls on every page. The state lives in localStorage under the
-building and the person, so it is per browser, which is enough for a list
-that ticks itself off anyway.
+Each step left has an arrow button (an inline SVG chevron, named for the
+step and its page in `aria-label`) to the page where it is done, or Your
+account. Across the top are "Getting started 8 of 12", a green bar
+(`#guide-bar`, a `progressbar` with its values) and "Next step:" with the
+first step left as a button that goes to the same place. Evan moved the
+progress there from the foot of the menu on 2026-12-15, and swapped the
+page name buttons for arrows. It disappears once every step is done.
+Hide steps only folds the list away (`st.hidden`), keeping the bar and the
+next step. The foot of the menu, `[data-nav-guide]` in both the side menu
+and the phone menu, now only has Take the tour. `renderGuide()` draws it
+all, and `showView()` calls it on every page. The state lives in
+localStorage under the building and the person, so it is per browser,
+which is enough for a list that ticks itself off anyway.
 
 **The tour.** Evan found the list was not a tutorial and chose a guided
 tour. `tourSteps()` builds it by role: a welcome, Home, the menu,
-Responsibilities, Schedules, People, Vendors, the Building group, Billing
+Responsibilities, Schedules, Apartments (the board only), People, Vendors,
+the Building group, Billing
 (the board's, or an owner's own apartment), Notifications when they see
-it, search, the account button, then Getting started and the foot of the
+it, search, the account button, then Getting started and Take the tour at the foot of the
 menu. Each step has a path, which `tourGo()` opens (null stays put, "" is
 Home), a list of selectors whose first visible match is ringed, falling
 back to the phone's menu button, and a sentence or two. `placeTour()` puts
@@ -923,7 +932,7 @@ A fixed menu down the left, `#sidenav`, with the page beside it in
 `#shell`. The menu's top shows the building's name over the product's. Its
 pages are Home, Billing (a group of All apartments and Your apartment for
 a board member who owns), then the Tasks group (Responsibilities,
-Schedules), the Directory group (People, Vendors), the Building group (Fixtures,
+Schedules), the Directory group (People, Apartments, Vendors), the Building group (Fixtures,
 Accounts) and the Settings group (Notifications, and Admin for a
 superadmin). Evan asked on 2026-12-09 for headings and pages to be told
 apart and for the groups to stay closed until opened. A group is a
@@ -1027,6 +1036,42 @@ link back to the dashboard. Escape closes a dialog first and only falls
 through to the sidebar when no dialog is open. The sidebar is unhidden
 before the `open` class is added on the next frame, otherwise the slide in
 animation does not run.
+
+## Apartments
+
+Asked for by Evan on 2026-12-15, so a building with apartments like 1R or
+30-B is set up before its people. `apartments` holds one row per
+apartment: `name` as typed with "Apt" in front dropped by the trigger
+`apartments_tidy`, unique in a building ignoring case. It is open to the
+board like any table and read only for residents and owners, who do not
+load it. The page is `#view-apartments`, `/apartments`, in the Directory
+group, hidden from readers by `applyRole()` and `route()`. It is a table of
+each apartment and the people in it (by People apartment or tied as an
+owner, `peopleOfApartment()`), sorted by `compareVals()`, which compares
+numbers inside names, so 2 comes before 10 and 1R after 1.
+
+Add apartment opens `#apartment-modal`, which takes several names
+separated by commas and refuses one already on the list. Opening a row
+edits its name, and Remove shows only when `apartmentRemovable()`: nobody
+in it and no invoices. The database refuses the same in
+`apartments_before_delete`.
+
+`apartments_after()`, a security definer trigger, does the rest so any
+board member can add one without being the banking holder. A new apartment
+ties the `billing_units` row with the same name and no `apartment_id`, or
+makes one with an empty `name`. A rename carries the new name to that
+row, to `board_members.apartment` and to `schedule_slots.responsible`,
+matched ignoring case and "Apt". Deleting one cascades to its billing
+row. `applyApartment()` in `app.js` does the same to the page's copy, so
+demo mode behaves alike. Keep the two in step.
+
+`board_members.apartment` and `schedule_slots.responsible` stay text, so
+everything that shows "Apt 5" is unchanged. The person dialog, the invite
+dialog and each schedule row choose from `apartmentOptions()`, a select
+of the list that also keeps a saved value that is not on it. The person
+dialog says so and links to Apartments when the list is empty. The
+migration made an apartment of every apartment already on People, on
+schedule rows and in billing, for each building.
 
 ## Responsibilities toolbar and People tab
 
@@ -1372,7 +1417,9 @@ checked against Stripe's documentation, so after changing one, run the
 steps under README.md, "Billing", in Stripe's test mode.
 
 Worth repeating after changes: add, edit and delete for every
-record type including roles and residents, Invite as each of its kinds
+record type including roles, residents and apartments (several at once,
+a repeat refused, a rename reaching people, schedules and billing, Remove
+only when empty), Invite as each of its kinds
 and Send again from the person's dialog, the site as `?as=owner` and
 `?as=resident` including a locked dialog, Done on an own row and Your
 account, Mark done on a recurring item
