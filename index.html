@@ -143,6 +143,7 @@
       <div class="nav-group" data-group="settings">
         <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="nav-settings">Settings<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="nav-items" id="nav-settings" hidden>
+          <button class="tab" data-tab="general">General</button>
           <button class="tab" data-tab="notifications">Notifications</button>
           <button class="tab tab-admin" data-tab="admin" hidden>Admin</button>
         </div>
@@ -224,6 +225,7 @@
       <div class="nav-group" data-group="settings">
         <button type="button" class="nav-toggle" aria-expanded="false" aria-controls="side-settings">Settings<svg class="nav-chev" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M6 3.5l4.5 4.5L6 12.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
         <div class="nav-items" id="side-settings" hidden>
+          <button class="tab" data-tab="general">General</button>
           <button class="tab" data-tab="notifications">Notifications</button>
           <button class="tab tab-admin" data-tab="admin" hidden>Admin</button>
         </div>
@@ -670,6 +672,21 @@
     </section>
 
     <!-- ============ SETTINGS ============ -->
+    <section id="view-general" class="view" aria-label="General" hidden>
+      <form id="general-form" class="settings-form">
+        <fieldset class="settings-block tone-blue">
+          <legend>Building</legend>
+          <label class="field">
+            <span>Name <span class="req">(required)</span></span>
+            <input class="input" id="gf-name" required maxlength="200" autocomplete="off">
+          </label>
+        </fieldset>
+        <div class="settings-actions">
+          <button type="submit" class="btn btn-primary">Save</button>
+        </div>
+      </form>
+    </section>
+
     <section id="view-notifications" class="view" aria-label="Notifications" hidden>
       <div id="my-notices" hidden></div>
       <form id="settings-form" class="settings-form">

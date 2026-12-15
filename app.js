@@ -366,6 +366,7 @@
     const hide = (tab, off) => document.querySelectorAll('.tab[data-tab="' + tab + '"]').forEach((t) => { t.hidden = off; });
     hide("accounts", ro);
     hide("apartments", ro);
+    hide("general", ro);
     hide("notifications", !seesNotices());
     syncNavGroups();
   }
@@ -1118,6 +1119,7 @@
     renderAccounts();
     renderMembers();
     renderApartments();
+    renderGeneral();
     renderFixtures();
     renderSchedules();
     renderSettings();
@@ -1674,6 +1676,34 @@
       toast("Deleted.");
       renderAll();
     } catch (e) { fail(e); }
+  });
+
+  // ---------------- general ----------------
+  // The board names its own building, through /api/building. The name is
+  // in the menu, the page titles and every email the building sends.
+  function renderGeneral() {
+    if (document.activeElement !== $("gf-name")) $("gf-name").value = buildingName();
+  }
+  $("general-form").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const name = $("gf-name").value.replace(/\s+/g, " ").trim();
+    if (!name) { toast("Enter the building's name.", true); $("gf-name").focus(); return; }
+    if (name === buildingName()) { toast("Nothing to save."); return; }
+    try {
+      let saved = name;
+      if (!demoMode) {
+        const resp = await fetch("/api/building", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name }) });
+        const out = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(out.error || "The name could not be saved.");
+        saved = out.name;
+      }
+      SESSION.building.name = saved;
+      (SESSION.buildings || []).forEach((b) => { if (b.id === SESSION.building.id) b.name = saved; });
+      applySession();
+      setPageTitle(currentView);
+      renderGeneral();
+      toast("Saved.");
+    } catch (err) { fail(err); }
   });
 
   // ---------------- apartments ----------------
@@ -4629,7 +4659,7 @@
     callReminderFunction("force");
   });
 
-  const VIEWS = ["dashboard", "tasks", "vendors", "accounts", "billing", "board", "apartments", "fixtures", "schedules", "notifications", "admin"];
+  const VIEWS = ["dashboard", "tasks", "vendors", "accounts", "billing", "board", "apartments", "fixtures", "schedules", "general", "notifications", "admin"];
 
   // The tabs appear twice, once in the left menu and once in the phone's
   // menu, so both copies are kept in step. A board member's own apartment
@@ -4708,7 +4738,7 @@
     // billing. An owner's billing is their own apartment.
     if (reader()) {
       if (["billing", "mine", "apartment", "charge", "invoice"].includes(kind)) kind = ownerMode() ? "mine" : "dashboard";
-      else if (kind === "accounts" || kind === "account" || kind === "apartments" || (kind === "notifications" && !seesNotices())) kind = "dashboard";
+      else if (kind === "accounts" || kind === "account" || kind === "apartments" || kind === "general" || (kind === "notifications" && !seesNotices())) kind = "dashboard";
     }
     if (!kind) return;
     // "/board" was the People tab's address, and old links still use it.
@@ -5089,7 +5119,7 @@
   // pages this person can open are offered, read from the menu itself.
   const PAGE_WORDS = { dashboard: ["dashboard", "overview"], tasks: ["to do"], schedules: ["trash", "rotation"],
     billing: ["payments", "invoices", "dues", "charges"], board: ["directory", "residents", "owners", "members"],
-    vendors: ["contractors"], apartments: ["units"], accounts: ["passwords", "logins", "portals", "utilities"], fixtures: ["paint", "colors"],
+    vendors: ["contractors"], apartments: ["units"], general: ["building name", "rename"], accounts: ["passwords", "logins", "portals", "utilities"], fixtures: ["paint", "colors"],
     notifications: ["emails", "reminders"], admin: ["platform"] };
   function searchPages(add) {
     const page = (label, path, sub, more) => add("Page", label, sub, path, more);
@@ -5495,7 +5525,7 @@
     // A superadmin inside a building that is not their own is told so.
     const guest = admin && SESSION.building && !(SESSION.buildings || []).some((b) => b.id === SESSION.building.id) && !demoMode;
     $("admin-banner").hidden = !guest;
-    if (guest) $("admin-banner").innerHTML = "Viewing <strong>" + esc(name) + '</strong> as its admin. Stored passwords stay hidden. <a href="/admin" data-route>Back to Admin</a>';
+    if (guest) $("admin-banner").innerHTML = "Viewing <strong>" + esc(name) + '</strong> as its admin. <a href="/admin" data-route>Back to Admin</a>';
     renderUserMenu();
   }
   // Signed in, but with nothing to open.

@@ -41,6 +41,7 @@ Everything but Stripe's per payment fee runs on free tiers:
 | `functions/auth/[[route]].js` | Pages Function. Signing in and out, who is signed in, and the waitlist form. |
 | `functions/api/admin/[[route]].js` | Pages Function behind the Admin page, for superadmins only. |
 | `functions/api/invite.js` | Pages Function behind the Invite button on People. Adds the person and emails them. |
+| `functions/api/building.js` | Pages Function behind Settings, General. Saves the building's name for its board. |
 | `functions/_auth.js` | Who is asking: the Supabase Auth session in HttpOnly cookies, and the building token. |
 | `functions/_role.js` | What a signed in person is in a building: on the board, holding banking, or an owner. |
 | `functions/_secrets.js` | Encrypts account passwords before they are stored, and decrypts them for the building's own board. |
@@ -185,6 +186,8 @@ sample data and nothing is saved.
   can repeat every year, in which case the year is ignored. Rows are dragged
   into order, and the site marks whose turn it is right now. Each schedule
   sets the weekdays and hour its reminder emails go out.
+* **General.** Under Settings, for the board: the building's name, which
+  shows in the menu, the page titles and every email the building sends.
 * **Notifications.** A switch and a preview for each kind of email.
 * **Documents.** Every responsibility, vendor, account and fixture can hold a
   list of documents. Edit a label or address in place, drag rows to reorder

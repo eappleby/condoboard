@@ -28,7 +28,9 @@ and replies in chat:
   readily attainable. No section descriptions restating the tab name, no
   hints explaining a visible control, no notes justifying a design choice.
   Evan removed a batch of these on 2026-08-31. Do not reintroduce them, and
-  do not add new ones when building a feature.
+  do not add new ones when building a feature. Nor reassurance that only
+  informs, such as "Stored passwords stay hidden." in the admin banner,
+  which he removed on 2026-12-15.
 * **Nothing that reads as written by AI.** Evan asked for this on
   2026-12-08. No descriptions that are not needed, no feature blurbs, no
   slogans, no dashes. The homepage is one line, one button and a picture of
@@ -1052,6 +1054,17 @@ link back to the dashboard. Escape closes a dialog first and only falls
 through to the sidebar when no dialog is open. The sidebar is unhidden
 before the `open` class is added on the next frame, otherwise the slide in
 animation does not run.
+
+## The building's name
+
+The board renames its own building on Settings, General (`#view-general`,
+`/general`, hidden from readers). It posts to `functions/api/building.js`,
+`POST /api/building {name}`, which allows the building's board and the
+platform admin looking in, collapses spaces, saves only `buildings.name`
+with the service key and clears the role cache. The page then updates
+`SESSION.building`, the session's building list and every
+`[data-building-name]` through `applySession()`. Evan asked on
+2026-12-15. The address and the rest of a building stay on Admin.
 
 ## Apartments
 

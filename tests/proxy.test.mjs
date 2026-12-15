@@ -14,6 +14,7 @@ const proxy = await import(dir + "/functions/api/sb/[[path]].js");
 const authFn = await import(dir + "/functions/auth/[[route]].js");
 const adminFn = await import(dir + "/functions/api/admin/[[route]].js");
 const inviteFn = await import(dir + "/functions/api/invite.js");
+const buildingFn = await import(dir + "/functions/api/building.js");
 const role = await import(dir + "/functions/_role.js");
 const auth = await import(dir + "/functions/_auth.js");
 const vault = await import(dir + "/functions/_secrets.js");
@@ -121,6 +122,10 @@ before(async () => {
       mails.push(body); return Response.json({ sent: 1 });
     }
     if (/\/rest\/v1\/board_members\?id=eq\./.test(url) && bearer === "service-key" && init.method === "PATCH") { patched.push({ url, body }); return new Response(null, { status: 204 }); }
+    if (!restRows && /\/rest\/v1\/buildings\?id=eq\./.test(url) && bearer === "service-key" && init.method === "PATCH") {
+      patched.push({ url, body });
+      return Response.json([{ id: decodeURIComponent(url.split("eq.")[1]), ...body }]);
+    }
     // The stored passwords, as the database holds them.
     if (url.includes("/rest/v1/account_secrets")) {
       upstream.push({ url, method: init.method, headers: Object.fromEntries(new Headers(init.headers)), body });
@@ -822,4 +827,28 @@ test("with the check on, Request access needs an answer made for it", async () =
   checks = [];
   assert.deepEqual((await authCall("request", { body: { ...body(undefined), website: "x" }, e: TS })).slice(0, 2), [200, { ok: true }]);
   assert.equal(checks.length, 0);
+});
+
+async function renameCall(email, body, { method = "POST", origin } = {}) {
+  const h = new Headers({ "Content-Type": "application/json" });
+  if (email) h.set("Cookie", cookieOf({ smb_at: sessionToken(email), smb_building: B1 }));
+  if (origin) h.set("Origin", origin);
+  const request = new Request("https://site.test/api/building", { method, headers: h, body: method === "GET" ? undefined : JSON.stringify(body || {}) });
+  const res = await buildingFn.onRequest({ request, env });
+  return [res.status, await res.json()];
+}
+
+test("the board renames its own building, and nobody else can", async () => {
+  const [status, out] = await renameCall("mitch@x.com", { name: "  372   12th St " });
+  assert.equal(status, 200);
+  assert.equal(out.name, "372 12th St");
+  assert.equal(patched.length, 1);
+  assert.match(patched[0].url, new RegExp("/rest/v1/buildings\\?id=eq\\." + B1 + "$"));
+  assert.deepEqual(patched[0].body, { name: "372 12th St" }, "only the name changes");
+  assert.equal((await renameCall("mitch@x.com", { name: "   " }))[0], 400);
+  assert.equal((await renameCall("ali@x.com", { name: "Mine now" }))[0], 403, "not a resident");
+  assert.equal((await renameCall(null, { name: "Anyone" }))[0], 401);
+  assert.equal((await renameCall("mitch@x.com", { name: "Elsewhere" }, { origin: "https://evil.test" }))[0], 403);
+  assert.equal((await renameCall("mitch@x.com", {}, { method: "GET" }))[0], 404);
+  assert.equal(patched.length, 1);
 });
