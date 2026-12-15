@@ -3402,11 +3402,17 @@
       setBillTab("settings");
       // Stripe sends the board back with access_denied when they cancel.
       if (back.error) { toast(back.error === "access_denied" ? "Stripe was not connected." : "Stripe was not connected. " + (back.why || back.error), true); return; }
-      try {
-        const r = await billingCall("connected", { code: back.code, state: back.state });
-        await refreshBilling();
-        toast("Connected " + r.name + ".");
-      } catch (err) { billFail(err); }
+      // Finishing takes a few seconds: Stripe, then an email to each board
+      // member. Say so at once, so the old Connect button does not show.
+      stripeBusy = "Connecting the Stripe account.";
+      renderStripe();
+      let done = "";
+      try { done = "Connected " + (await billingCall("connected", { code: back.code, state: back.state })).name + "."; }
+      catch (err) { billFail(err); }
+      stripeBusy = "";
+      // Whatever the answer, show what the building has now.
+      await refreshBilling();
+      if (done) toast(done);
       return;
     }
     // Only an owner's own actions go to Stripe, so that is the view to land
@@ -3664,8 +3670,8 @@
     // Once someone is chosen the board can hand it on but not drop it.
     if (m) $("bf-manager").querySelector('option[value=""]').remove();
     renderStripe();
-    $("bf-manager-line").textContent = m
-      ? m.name + " can change billing. Any board member can choose someone else, and every board member is emailed."
+    // Evan's wording, 2026-12-15.
+    $("bf-manager-line").textContent = m ? "Every board member is emailed when the billing lead is changed."
       : "Until someone is chosen, every board member can change billing.";
     lockForm("billing-form", !isManager());
     // Any board member may hand billing on, and change nothing else, so the
@@ -3678,8 +3684,14 @@
   function handsOnBilling() { return !isManager() && !reader() && !(SESSION && SESSION.guest) && !!managerMember(); }
 
   // Where the building's payments go. The billing function says, in ME.
+  let stripeBusy = "";
   function renderStripe() {
     const st = (ME && ME.stripe) || {};
+    if (stripeBusy) {
+      $("stripe-line").textContent = stripeBusy;
+      $("stripe-connect").hidden = $("stripe-disconnect").hidden = true;
+      return;
+    }
     $("stripe-line").textContent = demoMode ? "Demo mode has no Stripe account."
       : st.connected ? "Payments go to the Stripe account " + (st.name || st.account) + "."
       : st.legacy ? "Payments go to the Stripe account the site was first set up with. Connect that account to keep it."
@@ -3698,8 +3710,11 @@
     const st = (ME && ME.stripe) || {};
     if (!confirm("Disconnect " + (st.name || "the Stripe account") + "? The building takes no payments until an account is connected again. Every board member is emailed.")) return;
     $("stripe-disconnect").disabled = true;
-    try { await billingCall("disconnect", {}); await refreshBilling(); toast("Disconnected."); }
+    let done = false;
+    try { await billingCall("disconnect", {}); done = true; }
     catch (err) { billFail(err); }
+    await refreshBilling();
+    if (done) toast("Disconnected.");
     $("stripe-disconnect").disabled = false;
   });
 

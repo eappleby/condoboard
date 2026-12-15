@@ -382,7 +382,12 @@ time and an HMAC over the time, building and email, keyed by the platform
 key, so a code only finishes a connection started by the same banking
 holder in the same building within the hour. Stripe sends the board back to
 `/billing?code=…&state=…`, `stripeReturn()` takes them out of the address,
-and `finishReturn()` posts them to `/connected`. That refuses an account
+and `finishReturn()` posts them to `/connected`. That takes a few seconds,
+since it emails each board member, so `stripeBusy` makes the Stripe block
+say "Connecting the Stripe account." meanwhile instead of showing Connect,
+which Evan took for a page that had not updated. Whatever the answer, it
+then reloads billing and only then shows the toast; Disconnect does the
+same. `/connected` refuses an account
 already on another building, and, while any apartment has a saved Stripe
 customer, an account other than the one the customers are in: the
 building's earlier `stripe_account`, or for 372 the account
@@ -456,7 +461,9 @@ is, so the building is not stuck when the holder is away. The proxy's
 PATCH whose body is exactly `{manager_person_id: "<id>"}`, never null. On
 Billing, Settings, `handsOnBilling()` leaves Managed by and Save open for
 them while the rest stays locked, and the save sends that one field. The
-board is emailed as for any change. `manager_task_id` is a dead column: the migration copied
+board is emailed as for any change. Under the list, Evan's line reads
+"Every board member is emailed when the billing lead is changed." while
+someone is chosen. `manager_task_id` is a dead column: the migration copied
 each building's holder into `manager_person_id` and then cleared it.
 `manager_member_id` is the holder the board was last told about.
 `billing_claim_manager(building)` updates it and answers `changed` to exactly one
