@@ -581,15 +581,15 @@
     }
     return steps;
   }
-  // The foot of the menu has Take the tour. Getting started on Home shows how
-  // far along it is, as a bar with the next step beside it, and each step
-  // left has an arrow to where it is done. Evan moved the progress from the
-  // menu to Home on 2026-12-15. Hiding only folds the steps away.
+  // The foot of the menu has Take the tour. Getting started on Home is a
+  // line with how many steps are done and the next one, over a full width
+  // bar. Pressing the title or the bar shows the steps, each step left a row
+  // that goes where it is done. Evan's design, 2026-12-15.
   function renderNavGuide() {
     document.querySelectorAll("[data-nav-guide]").forEach((box) => { box.hidden = adminOnly(); });
   }
   document.querySelectorAll("[data-guide-tour]").forEach((b) => b.addEventListener("click", () => { closeSidebar(); startTour(); }));
-  const GUIDE_ARROW = '<svg viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M6 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+  const GUIDE_CHECK = '<svg viewBox="0 0 16 16" focusable="false"><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   function renderGuide() {
     const steps = guideSteps();
     const done = steps.filter((x) => x.done).length;
@@ -598,36 +598,34 @@
     $("guide").hidden = !steps.length || (done === steps.length && !st.restarted);
     if ($("guide").hidden) return;
     $("guide-count").textContent = done + " of " + steps.length;
-    $("guide-bar").setAttribute("aria-valuemax", steps.length);
-    $("guide-bar").setAttribute("aria-valuenow", done);
     $("guide-fill").style.width = Math.round(100 * done / steps.length) + "%";
     const next = steps.find((x) => !x.done);
     $("guide-next").innerHTML = next
       ? 'Next step: <button type="button" class="guide-next-go" data-guide-go="' + esc(next.path) + '">' + esc(next.title) + "</button>"
       : "All done.";
-    const open = !st.hidden;
+    const open = !!st.open;
     $("guide-list").hidden = !open;
-    $("guide-toggle").textContent = open ? "Hide steps" : "Show steps";
     $("guide-toggle").setAttribute("aria-expanded", String(open));
-    $("guide-list").innerHTML = steps.map((x, i) =>
-      '<li class="guide-step' + (x.done ? " done" : "") + '"><span class="guide-mark" aria-hidden="true">' +
-      (x.done ? '<svg viewBox="0 0 16 16" focusable="false"><path d="M2.5 8.5l3.5 3.5 7.5-8" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>' : i + 1) +
-      '</span><span class="guide-title">' + esc(x.title) + (x.done ? '<span class="visually-hidden">, done</span>' : "") + "</span>" +
-      (x.done ? "" : '<button type="button" class="guide-go" data-guide-go="' + esc(x.path) + '" aria-label="' +
-        esc(x.title + ", on " + x.label) + '">' + GUIDE_ARROW + "</button>") + "</li>").join("");
+    $("guide-list").innerHTML = steps.map((x, i) => {
+      const inner = '<span class="guide-mark" aria-hidden="true">' + (x.done ? GUIDE_CHECK : i + 1) + "</span>" +
+        '<span class="guide-title">' + esc(x.title) + (x.done ? '<span class="visually-hidden">, done</span>' : "") + "</span>";
+      return '<li class="guide-step' + (x.done ? " done" : "") + '">' + (x.done ? '<span class="guide-row">' + inner + "</span>"
+        : '<button type="button" class="guide-row" data-guide-go="' + esc(x.path) + '">' + inner + "</button>") + "</li>";
+    }).join("");
   }
   $("guide").addEventListener("click", (e) => {
+    if (e.target.closest("#guide-toggle, #guide-bar")) {
+      const st = guideState();
+      if (st.open) delete st.open; else st.open = true;
+      guideSave(st);
+      renderGuide();
+      return;
+    }
     const b = e.target.closest("[data-guide-go]");
     if (!b) return;
     if (b.dataset.guideGo === "account") { openMeModal(); return; }
     try { history.pushState(null, "", "/" + b.dataset.guideGo + location.search); } catch (err) { /* file:// */ }
     route();
-  });
-  $("guide-toggle").addEventListener("click", () => {
-    const st = guideState();
-    if (st.hidden) delete st.hidden; else st.hidden = true;
-    guideSave(st);
-    renderGuide();
   });
 
   // ---------------- the tour ----------------
@@ -680,7 +678,7 @@
     steps.push(T(null, "#user-btn", "Your account", "Change your name, phone or email, or sign out."));
     if (guideSteps().length) {
       steps.push(T("", "#guide", "Getting started", board
-        ? "What is left to set up the building. Each step ticks itself off once it is done, and its arrow goes where it is done."
+        ? "What is left to set up the building. Press it to see the steps. Each ticks itself off once it is done, and goes where it is done."
         : "What is left for you to do. Each step ticks itself off once it is done."));
       steps.push(T(null, ["#sidenav [data-nav-guide]", "#menu-open"], "This tour", "Take it again any time from the foot of the menu."));
     }

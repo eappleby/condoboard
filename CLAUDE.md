@@ -876,19 +876,21 @@ from the data rather than by the person:
 * Anyone tied to an apartment while billing is on: a linked bank and
   autopay, from `ME.unit`.
 
-Each step left has an arrow button (an inline SVG chevron, named for the
-step and its page in `aria-label`) to the page where it is done, or Your
-account. Across the top are "Getting started 8 of 12", a green bar
-(`#guide-bar`, a `progressbar` with its values) and "Next step:" with the
-first step left as a button that goes to the same place. Evan moved the
-progress there from the foot of the menu on 2026-12-15, and swapped the
-page name buttons for arrows. It disappears once every step is done.
-Hide steps only folds the list away (`st.hidden`), keeping the bar and the
-next step. The foot of the menu, `[data-nav-guide]` in both the side menu
-and the phone menu, now only has Take the tour. `renderGuide()` draws it
-all, and `showView()` calls it on every page. The state lives in
-localStorage under the building and the person, so it is per browser,
-which is enough for a list that ticks itself off anyway.
+Evan's layout, 2026-12-15: a line with "Getting started 8 of 12" on the
+left and "Next step:" with the first step left on the right, then a full
+width green bar. The title is `#guide-toggle`, a button in the heading
+with `aria-expanded`. The bar is a button too, out of the tab order and
+hidden from screen readers, so a mouse can press it. Either one opens or
+folds the steps, kept as `st.open`, folded by default. The list's top
+border is the full width line under the bar. Each step left is a whole
+row button (`.guide-row`) to the page where it is done, or Your account,
+and done steps are plain rows. No arrows and no Hide, by his choice. It
+disappears once every step is done. The foot of the menu,
+`[data-nav-guide]` in both the side menu and the phone menu, only has Take
+the tour. `renderGuide()` draws it all, and `showView()` calls it on every
+page. The state lives in localStorage under the building and the person,
+so it is per browser, which is enough for a list that ticks itself off
+anyway.
 
 **The tour.** Evan found the list was not a tutorial and chose a guided
 tour. `tourSteps()` builds it by role: a welcome, Home, the menu,

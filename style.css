@@ -999,31 +999,32 @@ a.btn { text-decoration: none; }
 
 /* Getting started, on Home. */
 .guide { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); box-shadow: var(--shadow); padding: 16px 18px; margin-bottom: 24px; }
-.guide-head { display: flex; align-items: center; gap: 8px 16px; flex-wrap: wrap; }
-.guide-head h2 { margin: 0; font-size: 17px; font-weight: 700; white-space: nowrap; }
+.guide-head { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 16px; }
+.guide-head h2 { margin: 0; font-size: 17px; font-weight: 700; }
+.guide-toggle { background: none; border: 0; padding: 10px 0; min-height: 44px; font: inherit; color: var(--text); cursor: pointer; text-align: left; }
+.guide-toggle:hover { text-decoration: underline; }
 .guide-count { color: var(--text-soft); font-weight: 600; margin-left: 4px; }
-.guide-bar { flex: 1 1 120px; height: 8px; border-radius: 4px; background: var(--border); overflow: hidden; }
-.guide-bar > span { display: block; height: 100%; background: var(--green); border-radius: 4px; }
-.guide-next { margin: 0; color: var(--text-soft); }
-.guide-next-go, .guide-toggle { background: none; border: 0; padding: 10px 4px; min-height: 44px; font: inherit; font-weight: 600; color: var(--primary-dark); cursor: pointer; text-align: left; }
-.guide-next-go:hover, .guide-toggle:hover { text-decoration: underline; }
-.guide-toggle { color: var(--text-soft); margin-left: auto; }
+.guide-next { margin: 0; color: var(--text-soft); justify-self: end; text-align: right; }
+.guide-next-go { background: none; border: 0; padding: 10px 0 10px 4px; min-height: 44px; font: inherit; font-weight: 600; color: var(--primary-dark); cursor: pointer; text-align: left; }
+.guide-next-go:hover { text-decoration: underline; }
+.guide-bar { grid-column: 1 / -1; display: block; width: 100%; height: 10px; margin: 4px 0; padding: 0; border: 0; border-radius: 5px; background: var(--border); overflow: hidden; cursor: pointer; }
+.guide-bar > span { display: block; height: 100%; background: var(--green); border-radius: 5px; }
 @media (max-width: 700px) {
-  .guide-bar { flex-basis: 100%; order: 3; }
-  .guide-next { order: 4; flex: 1 1 auto; }
-  .guide-toggle { order: 2; }
+  .guide-head { grid-template-columns: 1fr; }
+  .guide-next { justify-self: start; text-align: left; }
 }
-.guide-list { list-style: none; margin: 10px 0 0; padding: 0; }
-.guide-step { display: flex; align-items: center; gap: 12px; min-height: 52px; padding: 4px 0; border-top: 1px solid var(--border); }
+.guide-list { list-style: none; margin: 14px -18px -16px; padding: 0; border-top: 1px solid var(--border); }
+.guide-step { border-top: 1px solid var(--border); }
 .guide-step:first-child { border-top: 0; }
+.guide-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 52px; padding: 6px 18px; background: none; border: 0; font: inherit; color: var(--text); text-align: left; }
+button.guide-row { cursor: pointer; }
+button.guide-row:hover { background: var(--hover); }
+.guide-step:last-child .guide-row { border-radius: 0 0 var(--radius) var(--radius); }
 .guide-mark { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--border); display: inline-flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; color: var(--text-soft); }
 .guide-step.done .guide-mark { background: var(--green-soft); border-color: var(--green); color: var(--green); }
 .guide-mark svg { width: 14px; height: 14px; }
 .guide-title { flex: 1; min-width: 0; }
 .guide-step.done .guide-title { color: var(--text-soft); }
-.guide-go { flex: none; width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; background: none; border: 1px solid var(--border); border-radius: 8px; color: var(--primary-dark); cursor: pointer; }
-.guide-go:hover { background: var(--hover); }
-.guide-go svg { width: 16px; height: 16px; }
 
 .dash-section { margin-top: 32px; }
 .dash-h { display: flex; align-items: baseline; gap: 8px; margin: 0 0 10px; font-size: 17px; font-weight: 700; color: var(--text); }

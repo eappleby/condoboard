@@ -244,12 +244,11 @@
     <section id="view-dashboard" class="view" aria-label="Dashboard">
       <section class="guide" id="guide" aria-labelledby="guide-h" hidden>
         <div class="guide-head">
-          <h2 id="guide-h">Getting started <span class="guide-count" id="guide-count"></span></h2>
-          <span class="guide-bar" id="guide-bar" role="progressbar" aria-labelledby="guide-h" aria-valuemin="0"><span id="guide-fill"></span></span>
+          <h2 id="guide-h"><button type="button" class="guide-toggle" id="guide-toggle" aria-controls="guide-list" aria-expanded="false">Getting started <span class="guide-count" id="guide-count"></span></button></h2>
           <p class="guide-next" id="guide-next"></p>
-          <button type="button" class="guide-toggle" id="guide-toggle" aria-controls="guide-list" aria-expanded="true">Hide steps</button>
+          <button type="button" class="guide-bar" id="guide-bar" tabindex="-1" aria-hidden="true"><span id="guide-fill"></span></button>
         </div>
-        <ol class="guide-list" id="guide-list"></ol>
+        <ol class="guide-list" id="guide-list" hidden></ol>
       </section>
       <div class="stats" id="stats"></div>
       <section class="dash-section" aria-labelledby="dash-attention-h">

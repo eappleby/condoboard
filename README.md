@@ -79,10 +79,10 @@ sample data and nothing is saved.
   do, for their role: the board's setup of the building, starting with its
   apartments, an owner's bank
   account and autopay, and the pages that are a resident's own. Each step
-  ticks itself off once it is done, and has an arrow to the page where it
-  is done. Across the top: how many are done, a progress bar, and the next
-  step, which goes there too. Hide steps folds the list away and keeps the
-  bar. The foot of the menu has Take the tour.
+  ticks itself off once it is done. It shows as how many are done and the
+  next step, over a full width progress bar. Pressing the title or the bar
+  shows the steps, and each step left, or the next step, goes to where it
+  is done. The foot of the menu has Take the tour.
 * **The tour.** A guided walk through the site for the person's role, one
   part of a page at a time, with Back, Next and Skip. It starts the first
   time someone opens their building.
