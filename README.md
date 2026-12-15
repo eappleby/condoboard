@@ -131,9 +131,9 @@ sample data and nothing is saved.
   due dates start on the 1st of next month. An apartment's owners and
   number are the people tied to it on the People tab, so editing someone
   there updates billing and its emails. Any board member can see all of it. Only the person
-  who holds the banking responsibility can change it, or, until someone
-  holds it, any board member, so the board can set billing up. See Billing
-  below.
+  chosen as Managed by on Billing, Settings can change it, or, until
+  someone is chosen, any board member, so the board can set billing up.
+  See Billing below.
 * **An owner's page.** A summary on top: the owners, the apartment, the
   balance due, and the next payment with its due date, with "Pay $X by
   bank" and "Pay $Y by card" for everything open, the card total
@@ -687,8 +687,10 @@ How billing behaves:
   still unpaid.
 * **Paid another way.** Open the invoice, say how it was paid and press
   Record payment.
-* **Who manages it.** Whenever the banking responsibility has a new
-  holder, every board member is emailed.
+* **Who manages it.** Billing, Settings, Managed by. Pick a board member.
+  If they leave the board, or Nobody is picked, every board member can
+  change billing until someone is chosen. Every board member is emailed
+  whenever this changes.
 * **Refunds and disputes.** Refund in Stripe. The invoice opens again here.
   A bank dispute does the same and cannot be contested.
 

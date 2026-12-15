@@ -153,7 +153,7 @@
       settled_at: i.status === "paid" ? new Date(i.due_date + "T12:00:00").toISOString() : null,
     }));
     const billing = { id: 1, enabled: false, cards_enabled: true, card_percent: 2.9, card_fixed_cents: 30,
-      manager_task_id: tasks[1].id };
+      manager_person_id: members[1].id };
 
     return { members, roles, vendors, contacts, tasks, links, accounts, settings, schedules, scheduleSlots,
       slotRanges, slotPeople, secrets, fixtures, units, plans, planAmounts, invoices, payments, billing };
@@ -558,7 +558,7 @@
       add("Choose which emails go out", S.settings &&
         (S.settings.reminders_enabled || S.settings.due_notices_enabled || S.settings.schedule_reminders_enabled), "notifications", "Notifications");
       if (billingAvailable) {
-        add("Choose who manages billing", S.billing && S.billing.manager_task_id, "billing/settings", "Billing settings");
+        add("Choose who manages billing", managerMember(), "billing/settings", "Billing settings");
         add("Connect the building's Stripe account", demoMode || (ME && ME.stripe && (ME.stripe.connected || ME.stripe.legacy)),
           "billing/settings", "Billing settings");
         add("Add the apartments and their owners", (S.units || []).length, "billing", "Apartments");
@@ -3531,12 +3531,10 @@
   }
   onSortClick($("plan-table"), () => planSort, renderPlans);
 
-  // The banking holder is whoever holds the role the chosen responsibility
-  // points at. The database works that out for real. This is for showing it.
+  // The person chosen on Billing, Settings, while they are on the board.
+  // The database works that out for real. This is for showing it.
   function managerMember() {
-    const t = S.billing && S.tasks.find((x) => x.id === S.billing.manager_task_id);
-    const r = t && roleById(t.role_id);
-    const m = r && memberById(r.member_id);
+    const m = S.billing && memberById(S.billing.manager_person_id);
     return m && onBoard(m) ? m : null;
   }
   function renderBillingSettings() {
@@ -3544,15 +3542,13 @@
     $("bf-on").checked = !!s.enabled;
     $("bf-off").checked = !s.enabled;
     $("bf-cards").checked = s.cards_enabled !== false;
-    const tasks = S.tasks.filter((t) => isActive(t) || t.id === s.manager_task_id)
-      .sort((a, b) => a.title.localeCompare(b.title))
-      .map((t) => ({ id: t.id, name: t.title + ", " + (firstName(t) || "nobody") }));
-    fillSelect($("bf-manager"), tasks, s.manager_task_id || "", "Nobody");
-    renderStripe();
+    const people = boardMembers().slice().sort((a, b) => a.name.localeCompare(b.name));
     const m = managerMember();
+    fillSelect($("bf-manager"), people, m ? m.id : "", "Nobody");
+    renderStripe();
     $("bf-manager-line").textContent = m
       ? m.name + " can change billing. Every board member is emailed if that changes."
-      : "Nobody holds it, so billing cannot be changed.";
+      : "Until someone is chosen, every board member can change billing.";
     lockForm("billing-form", !isManager());
   }
 
@@ -3633,10 +3629,10 @@
 
   $("billing-form").addEventListener("submit", async (e) => {
     e.preventDefault();
-    const row = { enabled: $("bf-on").checked, cards_enabled: $("bf-cards").checked, manager_task_id: $("bf-manager").value || null };
+    const row = { enabled: $("bf-on").checked, cards_enabled: $("bf-cards").checked, manager_person_id: $("bf-manager").value || null };
     if (row.enabled && !S.billing.enabled &&
         !confirm("Turn billing on? Invoices are emailed, and apartments on autopay are debited on each due date.")) return;
-    if (row.manager_task_id !== (S.billing.manager_task_id || null) &&
+    if (row.manager_person_id !== ((managerMember() || {}).id || null) &&
         !confirm("Change who manages billing? Every board member is emailed.")) return;
     try {
       const patch = await getStore().update("billing", (S.billing && S.billing.id) || 1, row);

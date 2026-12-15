@@ -108,7 +108,7 @@ export async function onRequest({ request, env, params, waitUntil }) {
     // Asking the database to compare passwords would say what one is.
     if (target.searchParams.has("password")) return text(400, "Passwords cannot be searched.", cookies);
   }
-  // The banking responsibility has a new holder. Have the billing function
+  // Billing has a new manager. Have the billing function
   // email the board now, without waiting for its hourly run.
   if (who.managerChanged && who.building.billing && typeof waitUntil === "function") {
     waitUntil(fetch(base + "/functions/v1/billing/run?only=manager", {

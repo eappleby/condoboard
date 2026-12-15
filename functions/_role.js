@@ -3,10 +3,10 @@
 // _auth.js says who someone is. This says what they are, in one building:
 //
 //   board    on the People tab with "On the board" ticked. Reads everything.
-//   manager  the board member who holds the banking responsibility named on
-//            the Billing tab. The only one who may change billing. While
-//            nobody holds it, every board member may, so a new building's
-//            board can choose who does and connect its Stripe account.
+//   manager  the board member chosen on Billing, Settings. The only one who
+//            may change billing. While nobody is chosen, every board member
+//            may, so a new building's board can choose who does and connect
+//            its Stripe account.
 //   reader   on the People tab with an email but not on the board: a
 //            resident or an owner. Reads the responsibilities, schedules,
 //            people, vendors and fixtures, and changes nothing but their
@@ -19,7 +19,7 @@
 // It is only a choice among the buildings the database lists for the email,
 // so changing it by hand opens nothing new. A superadmin may open any
 // building and counts as on its board, so it too manages billing only while
-// nobody holds the banking responsibility.
+// nobody is chosen to.
 //
 // The answers come from smb_buildings_of() and smb_whoami() in the
 // database and are kept for half a minute.

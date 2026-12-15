@@ -608,7 +608,7 @@ const B2 = { id: "00000000-0000-4000-8000-0000000000b2", name: "Second House", b
 function secondBuilding(w) {
   w.tables.buildings.push({ ...B2 });
   w.tables.billing_settings.push({ id: 2, building_id: B2.id, enabled: true, cards_enabled: true, card_percent: "2.900", card_fixed_cents: 30,
-    manager_task_id: null, manager_member_id: null });
+    manager_person_id: null, manager_member_id: null });
   w.tables.billing_units.push({ id: "x1", building_id: B2.id, name: "Pat Doe", apartment: "1", position: 0,
     stripe_customer_id: null, autopay: false, pm_id: null, pm_label: null, pm_mandate: null });
   w.tables.board_members.push({ id: "x9", building_id: B2.id, name: "Pat Doe", email: "pat@example.com", on_board: true, billing_unit_id: "x1" });

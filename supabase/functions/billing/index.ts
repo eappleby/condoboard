@@ -670,13 +670,13 @@ export function managerEmail(to: Person, oldName: string | null, newName: string
     subject: newName ? `Billing is now managed by ${newName}` : "Nobody is managing billing",
     html: noteHtml({
       site, to: "billing", right: ["Billing", siteOf(site).building], greeting: hello(to), tone: "amber",
-      title: "The banking responsibility has a new holder",
+      title: "Billing has a new manager",
       pill: newName ? `Now ${newName}` : "Now unassigned",
       lines: [
         `Before: ${escapeHtml(oldName || "nobody")}.`,
         newName
           ? `${escapeHtml(newName)} is now the only person who can change charges, invoices and billing settings.`
-          : "Until someone holds it, nobody on the board can change charges, invoices or billing settings.",
+          : "Until someone is chosen, every board member can change charges, invoices and billing settings.",
         "Every board member gets this email whenever that changes.",
       ],
       button: "Open billing",
@@ -814,8 +814,8 @@ export function createBilling(deps: Deps, building: Building) {
     const board = admin || row.on_board === true;
     return {
       email, name: row.name || null, board,
-      // While nobody holds banking, every board member manages billing, so
-      // a new building's board can set it up. Evan's rule, 2026-12-14.
+      // While nobody is chosen to manage billing, every board member does,
+      // so a new building's board can set it up. Evan's rule, 2026-12-14.
       manager: board && (row.is_manager === true || !row.manager_id),
       memberId: row.member_id || null, unitId: row.unit_id || null,
     };

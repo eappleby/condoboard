@@ -184,7 +184,7 @@ that is secure. Supabase Auth is the login. The rest is this:
   project (`ADMIN_EMAILS` is read when it is unset). It is a setting and not
   a table so no building's board can add to it. A superadmin counts as on
   the board of whatever building they open, and like any board member
-  manages its billing only while nobody holds banking. `functions/api/admin/[[route]].js` is theirs
+  manages its billing only while nobody is chosen to. `functions/api/admin/[[route]].js` is theirs
   alone: `overview`, add a building, change one (name, address, billing,
   paused), and decide a waitlist request. Nothing deletes a building.
 * **The waitlist.** `/auth/request` saves a row through
@@ -437,16 +437,18 @@ All seven have row level security on, no policy and no grants for anon or
 authenticated, so they only work through the proxy, like passwords:
 `billingAvailable` is demo mode or the open building's `billing`. Never add a policy for anon.
 
-**The banking holder.** `billing_settings.manager_task_id` points at a
-responsibility. Whoever holds that responsibility's role is the holder, so
-it follows the board the same way everything else does. While no
-responsibility is chosen or its role is vacant, every board member counts
-as the manager, in `_role.js` and in the billing function's `whoFor()`
-alike, so a new building's board can choose its holder and connect its
-Stripe account without the platform admin. Evan set this rule on
-2026-12-14. Once a holder exists only they manage billing.
-`billing_manager_id()` resolves it, and the migration picked the one active
-responsibility with "bank" in its title if there was exactly one.
+**The banking holder.** `billing_settings.manager_person_id` is the board
+member chosen as "Managed by" on Billing, Settings, a list of the board plus
+Nobody. Evan replaced the old pointer at a responsibility on 2026-12-14, so
+banking no longer follows a role: when the board changes, someone updates
+it by hand. `billing_manager_id()` counts the person only while they are on
+that building's board. While nobody is chosen, or the chosen person has left
+the board, every board member counts as the manager, in `_role.js` and in
+the billing function's `whoFor()` alike, so a new building's board can
+choose its holder and connect its Stripe account without the platform
+admin. Evan set this rule on 2026-12-14. Once a holder exists only they
+manage billing. `manager_task_id` is a dead column: the migration copied
+each building's holder into `manager_person_id` and then cleared it.
 `manager_member_id` is the holder the board was last told about.
 `billing_claim_manager(building)` updates it and answers `changed` to exactly one
 caller, who sends the email. The hourly run checks, and the proxy also

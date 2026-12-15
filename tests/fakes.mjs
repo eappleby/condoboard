@@ -145,7 +145,7 @@ export function seed() {
     billing_invoices: [], billing_payments: [], billing_events: [],
     buildings: [{ ...BUILDING }],
     billing_settings: [{ id: 1, enabled: true, cards_enabled: true, card_percent: "2.900", card_fixed_cents: 30,
-      manager_task_id: "t1", manager_member_id: "m1" }],
+      manager_person_id: "m1", manager_member_id: "m1" }],
     board_members: [
       { id: "m1", name: "Evan Appleby", email: "evan@example.com", on_board: true, billing_unit_id: "u1" },
       { id: "m2", name: "Mitch Herrera", email: "mitch@example.com", on_board: true, billing_unit_id: "u2" },
