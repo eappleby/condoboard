@@ -5151,14 +5151,12 @@
       '<td class="t-num">' + esc(b.people) + "</td>" +
       '<td class="t-num">' + esc(b.responsibilities) + "</td>" +
       '<td class="t-num">' + esc(b.apartments) + "</td>" +
-      "<td>" + pillOf(b.billing ? "On" : "Off", b.billing) + "</td>" +
+      "<td>" + switchBtn("billing", b, b.billing, "On", "Off", "Billing for " + b.name) + "</td>" +
       "<td>" + (b.stripe_connected ? esc(b.stripe_name || "Connected") : b.stripe_legacy ? "Own key" : '<span class="muted">Not connected</span>') +
         (feeText(b) ? '<div class="t-desc">Fee ' + esc(feeText(b)) + "</div>" : "") + "</td>" +
-      "<td>" + pillOf(b.paused ? "Paused" : "Active", !b.paused) + "</td>" +
+      "<td>" + switchBtn("pause", b, !b.paused, "Active", "Paused", "Active: " + b.name) + "</td>" +
       '<td class="t-actions"><button type="button" class="btn" data-admin="open" data-id="' + esc(b.id) + '">View as admin</button> ' +
-        '<button type="button" class="btn" data-admin="billing" data-id="' + esc(b.id) + '">' + (b.billing ? "Billing off" : "Billing on") + "</button> " +
-        '<button type="button" class="btn" data-admin="fee" data-id="' + esc(b.id) + '">Fee<span class="visually-hidden"> for ' + esc(b.name) + "</span></button> " +
-        '<button type="button" class="btn" data-admin="pause" data-id="' + esc(b.id) + '">' + (b.paused ? "Resume" : "Pause") + "</button></td></tr>").join("");
+        '<button type="button" class="btn" data-admin="fee" data-id="' + esc(b.id) + '">Fee<span class="visually-hidden"> for ' + esc(b.name) + "</span></button></td></tr>").join("");
     renderAdminPayments();
   }
 
@@ -5270,6 +5268,15 @@
     } catch (err) { fail(err); btn.disabled = false; }
   });
   const uidLocal = () => crypto.randomUUID();
+  // An on or off setting as a switch: the state in words, with a check mark
+  // on its right and a green outline when on. Evan asked for it on
+  // 2026-12-14 in place of buttons that named the opposite state.
+  function switchBtn(what, b, on, onText, offText, name) {
+    return '<button type="button" class="btn switch' + (on ? " on" : "") + '" role="switch" aria-checked="' + on + '" aria-label="' + esc(name) +
+      '" data-admin="' + what + '" data-id="' + esc(b.id) + '">' + esc(on ? onText : offText) +
+      (on ? '<svg class="switch-check" viewBox="0 0 16 16" aria-hidden="true" focusable="false"><path d="M3 8.5l3.2 3.2L13 4.8" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg>' : "") +
+      "</button>";
+  }
   // The platform's fee, as "1.5% + $0.25". Empty when there is none.
   function feeText(b) {
     const pct = Number(b.fee_percent || 0), fixed = Number(b.fee_fixed_cents || 0);

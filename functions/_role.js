@@ -4,7 +4,9 @@
 //
 //   board    on the People tab with "On the board" ticked. Reads everything.
 //   manager  the board member who holds the banking responsibility named on
-//            the Billing tab. The only one who may change billing.
+//            the Billing tab. The only one who may change billing. While
+//            nobody holds it, every board member may, so a new building's
+//            board can choose who does and connect its Stripe account.
 //   reader   on the People tab with an email but not on the board: a
 //            resident or an owner. Reads the responsibilities, schedules,
 //            people, vendors and fixtures, and changes nothing but their
@@ -16,7 +18,7 @@
 // than one building, and the smb_building cookie says which one is open.
 // It is only a choice among the buildings the database lists for the email,
 // so changing it by hand opens nothing new. A superadmin may open any
-// building and counts as on its board, and manages its billing only while
+// building and counts as on its board, so it too manages billing only while
 // nobody holds the banking responsibility.
 //
 // The answers come from smb_buildings_of() and smb_whoami() in the
@@ -77,7 +79,7 @@ export async function whoami(env, email, buildingId) {
     // A superadmin looking in, who is not on this building's own board.
     // A guest sees what the board sees except the stored passwords.
     guest: admin && row.on_board !== true,
-    manager: board && (row.is_manager === true || (admin && !row.manager_id)),
+    manager: board && (row.is_manager === true || !row.manager_id),
     owner: !board && !!row.unit_id,
     reader: !board && !!row.member_id,
     memberId: row.member_id || null,

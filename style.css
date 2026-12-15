@@ -1063,3 +1063,8 @@ a.btn { text-decoration: none; }
 .nav-guide-bar { display: block; width: 100%; height: 6px; border-radius: 3px; background: var(--border); overflow: hidden; }
 .nav-guide-bar > span { display: block; height: 100%; background: var(--green); border-radius: 3px; }
 .nav-guide-tour { font-size: 15px; font-weight: 600; color: var(--primary-dark) !important; }
+
+/* A setting that is on or off, such as Billing on the Admin page. */
+.btn.switch { display: inline-flex; align-items: center; gap: 8px; }
+.switch-check { flex: none; width: 16px; height: 16px; }
+.btn.switch.on { border: 2px solid var(--green); color: var(--green); background: var(--green-soft); font-weight: 700; }

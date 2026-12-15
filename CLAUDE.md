@@ -183,8 +183,8 @@ that is secure. Supabase Auth is the login. The rest is this:
 * **Superadmins** are the emails in `SUPERADMIN_EMAILS` on the Pages
   project (`ADMIN_EMAILS` is read when it is unset). It is a setting and not
   a table so no building's board can add to it. A superadmin counts as on
-  the board of whatever building they open, and manages its billing only
-  while nobody holds banking. `functions/api/admin/[[route]].js` is theirs
+  the board of whatever building they open, and like any board member
+  manages its billing only while nobody holds banking. `functions/api/admin/[[route]].js` is theirs
   alone: `overview`, add a building, change one (name, address, billing,
   paused), and decide a waitlist request. Nothing deletes a building.
 * **The waitlist.** `/auth/request` saves a row through
@@ -439,7 +439,12 @@ authenticated, so they only work through the proxy, like passwords:
 
 **The banking holder.** `billing_settings.manager_task_id` points at a
 responsibility. Whoever holds that responsibility's role is the holder, so
-it follows the board the same way everything else does.
+it follows the board the same way everything else does. While no
+responsibility is chosen or its role is vacant, every board member counts
+as the manager, in `_role.js` and in the billing function's `whoFor()`
+alike, so a new building's board can choose its holder and connect its
+Stripe account without the platform admin. Evan set this rule on
+2026-12-14. Once a holder exists only they manage billing.
 `billing_manager_id()` resolves it, and the migration picked the one active
 responsibility with "bank" in its title if there was exactly one.
 `manager_member_id` is the holder the board was last told about.
@@ -984,7 +989,7 @@ Their prose is one paragraph to a line, by Evan's rule for HTML.
 
 The Admin page has three tabs, `/admin`, `/admin/waitlist` and
 `/admin/payments`, through `setAdminTab()`. Buildings has View as admin,
-which is `openBuilding()`, with Billing on or off, Fee and Pause. Billing on asks nothing, since a building takes no payment until it connects its own Stripe account. The Stripe column names the connected account, or says Own key for 372 12th before it connects. Waitlist lists
+which is `openBuilding()`, and Fee. Billing and Status are switches drawn by `switchBtn()`, as Evan asked on 2026-12-14: `role="switch"` with `aria-checked`, named for the building, On or Active with a check mark on its right in a green outline when on, Off or Paused plainly when off. Pressing Status pauses after a confirm, or resumes. Use `switchBtn()` for any other on or off setting there. Turning billing on asks nothing, since a building takes no payment until it connects its own Stripe account. The Stripe column names the connected account, or says Own key for 372 12th before it connects. Waitlist lists
 every request, the waiting ones first. Payments comes from
 `smb_admin_payments()`, fetched when its tab first opens, and
 `renderAdminPayments()` totals what was paid and shows it by building, by

@@ -6,3 +6,4 @@ supabase/functions/.env
 supabase/.branches/
 .wrangler/
 supabase/.temp/cli-latest
+supabase/.temp/start-secrets/

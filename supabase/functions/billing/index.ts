@@ -814,7 +814,9 @@ export function createBilling(deps: Deps, building: Building) {
     const board = admin || row.on_board === true;
     return {
       email, name: row.name || null, board,
-      manager: board && (row.is_manager === true || (admin && !row.manager_id)),
+      // While nobody holds banking, every board member manages billing, so
+      // a new building's board can set it up. Evan's rule, 2026-12-14.
+      manager: board && (row.is_manager === true || !row.manager_id),
       memberId: row.member_id || null, unitId: row.unit_id || null,
     };
   }

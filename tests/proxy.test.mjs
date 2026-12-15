@@ -228,6 +228,18 @@ test("a board member reads everything and writes everything but billing", async 
   assert.equal(upstream.length, 4);
 });
 
+test("while nobody holds banking, every board member may set billing up, but no resident", async () => {
+  people[B1]["mitch@x.com"].manager_id = null;
+  people[B1]["ali@x.com"].manager_id = null;
+  try {
+    assert.equal((await call("mitch@x.com", "PATCH", "rest/v1/billing_settings?id=eq.1"))[0], 200);
+    assert.equal((await call("ali@x.com", "PATCH", "rest/v1/billing_settings?id=eq.1"))[0], 403);
+  } finally {
+    delete people[B1]["mitch@x.com"].manager_id;
+    delete people[B1]["ali@x.com"].manager_id;
+  }
+});
+
 test("the banking holder changes billing", async () => {
   assert.equal((await call("evan@x.com", "PATCH", "rest/v1/billing_plan_amounts?id=eq.1"))[0], 200);
   assert.equal((await call("evan@x.com", "POST", "rest/v1/billing_invoices"))[0], 200);

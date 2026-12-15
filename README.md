@@ -131,7 +131,9 @@ sample data and nothing is saved.
   due dates start on the 1st of next month. An apartment's owners and
   number are the people tied to it on the People tab, so editing someone
   there updates billing and its emails. Any board member can see all of it. Only the person
-  who holds the banking responsibility can change it. See Billing below.
+  who holds the banking responsibility can change it, or, until someone
+  holds it, any board member, so the board can set billing up. See Billing
+  below.
 * **An owner's page.** A summary on top: the owners, the apartment, the
   balance due, and the next payment with its due date, with "Pay $X by
   bank" and "Pay $Y by card" for everything open, the card total
@@ -458,14 +460,14 @@ superadmin decides it on the Admin page, `/admin`, which only emails in
   for building, apartment and year. A building's row opens its apartments
   and an apartment's row its payments. Processed is what Stripe collected
   by bank or card. A payment a board recorded itself is counted apart.
-* **Billing on** shows the building's board the Billing tab. It takes no
+* **Billing**, a switch that is green with a check mark when on, shows the building's board the Billing tab. It takes no
   payment until the board connects its own Stripe account there. The
   Stripe column says which account is connected, or Own key for 372 12th
   until it connects.
 * **Fee** sets the platform's fee on each of a building's payments, as a
   percent plus a fixed amount, taken from what the building receives. It
   applies only on a connected account, and is none until set.
-* **Pause** closes a building to its people and stops its emails. Nothing
+* **Status**, a switch showing Active or Paused, closes a building to its people and stops its emails when switched to Paused. Nothing
   is deleted.
 
 ### 5. Emails

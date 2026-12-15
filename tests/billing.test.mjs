@@ -837,10 +837,13 @@ test("the banking holder disconnects through Stripe, and the routes go through t
       headers: { authorization: "Bearer service", "x-smb-email": email, "x-smb-building": B2.id }, body: JSON.stringify(body || {}) }));
     return [r.status, await r.json()];
   };
-  // Pat is on Second House's board, but nobody there holds banking.
-  assert.equal((await call("connect", "pat@example.com"))[0], 403);
-  w.tables.billing_settings[1].manager_member_id = "x9";
   const realWhoami = w.rpcs.smb_whoami;
+  // Someone else holds banking at Second House, so Pat, on its board, may not.
+  w.rpcs.smb_whoami = (a, db) => a.p_building === B2.id ? { member_id: "x9", name: "Pat Doe", on_board: true, unit_id: "x1", manager_id: "x8", is_manager: false } : realWhoami(a, db);
+  assert.equal((await call("connect", "pat@example.com"))[0], 403);
+  // While nobody holds it, every board member may set billing up.
+  w.rpcs.smb_whoami = (a, db) => a.p_building === B2.id ? { member_id: "x9", name: "Pat Doe", on_board: true, unit_id: "x1", manager_id: null, is_manager: false } : realWhoami(a, db);
+  assert.equal((await call("connect", "pat@example.com"))[0], 200);
   w.rpcs.smb_whoami = (a, db) => a.p_building === B2.id ? { member_id: "x9", name: "Pat Doe", on_board: true, unit_id: "x1", manager_id: "x9", is_manager: true } : realWhoami(a, db);
   const [cs, c] = await call("connect", "pat@example.com");
   assert.equal(cs, 200);
