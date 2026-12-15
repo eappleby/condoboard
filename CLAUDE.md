@@ -438,8 +438,8 @@ authenticated, so they only work through the proxy, like passwords:
 `billingAvailable` is demo mode or the open building's `billing`. Never add a policy for anon.
 
 **The banking holder.** `billing_settings.manager_person_id` is the board
-member chosen as "Managed by" on Billing, Settings, a list of the board plus
-Nobody. Evan replaced the old pointer at a responsibility on 2026-12-14, so
+member chosen as "Managed by" on Billing, Settings, a list of the board.
+Nobody is offered only while nobody is chosen, by Evan's choice. Evan replaced the old pointer at a responsibility on 2026-12-14, so
 banking no longer follows a role: when the board changes, someone updates
 it by hand. `billing_manager_id()` counts the person only while they are on
 that building's board. While nobody is chosen, or the chosen person has left
@@ -477,7 +477,8 @@ everything else by the service key through `isService()`. Do not use
 forged token would pass it.
 
 **The hourly run**, `/run`, on the New York calendar. At any hour:
-announce a new banking holder, then, only when `enabled`, apply yearly
+announce a new banking holder (but not one chosen where nobody was, by
+Evan's choice; `billing_claim_manager` still records them), then, only when `enabled`, apply yearly
 increases through `billing_apply_increases()` and make invoices. From
 `SEND_HOUR` (9): email invoices with no `emailed_at`, debit autopay, remind
 the owners about past due invoices, and tell the banking holder.

@@ -235,7 +235,8 @@ is set to On. They have no mute link, since they are bills:
   unpaid 7 days after the due date.
 * **Autopay is off.** When the bank ends the authorization.
 * **New banking holder.** To every board member, whether Billing is on or
-  off, whenever the person who can change billing changes.
+  off, whenever the person who can change billing changes. Choosing someone
+  where nobody was sends nothing.
 
 ## Accessibility
 
@@ -688,9 +689,10 @@ How billing behaves:
 * **Paid another way.** Open the invoice, say how it was paid and press
   Record payment.
 * **Who manages it.** Billing, Settings, Managed by. Pick a board member.
-  If they leave the board, or Nobody is picked, every board member can
-  change billing until someone is chosen. Every board member is emailed
-  whenever this changes.
+  Once someone is chosen, Nobody is no longer offered. If they leave the
+  board, every board member can change billing until someone is chosen. Every board member is emailed
+  when the manager changes or is removed, but not when the first one is
+  chosen.
 * **Refunds and disputes.** Refund in Stripe. The invoice opens again here.
   A bank dispute does the same and cannot be contested.
 

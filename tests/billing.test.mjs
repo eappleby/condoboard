@@ -507,6 +507,13 @@ test("a new banking holder is announced to the whole board, once", async () => {
   w.state.managerNow = null;
   await w.b.run();
   assert.equal(w.mail.sent.at(-1).subject, "Nobody is managing billing");
+  const before = w.mail.sent.length;
+  w.state.managerNow = "m1";
+  assert.equal((await w.b.run({ only: "manager" })).manager_emails, 0, "choosing someone where nobody was sends nothing");
+  assert.equal(w.mail.sent.length, before);
+  assert.equal(w.tables.billing_settings[0].manager_member_id, "m1", "but it is recorded");
+  w.state.managerNow = "m2";
+  assert.equal((await w.b.run({ only: "manager" })).manager_emails, 3, "a change after that is announced");
 });
 
 test("the handler checks who is asking", async () => {

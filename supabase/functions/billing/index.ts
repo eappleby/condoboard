@@ -1303,7 +1303,9 @@ export function createBilling(deps: Deps, building: Building) {
 
   async function announceManager() {
     const r = (await db.rpc("billing_claim_manager")) || {};
-    if (!r.changed) return 0;
+    // Choosing someone where nobody was is not news to the board. Evan,
+    // 2026-12-14. The claim above still records them.
+    if (!r.changed || !r.old) return 0;
     const board = await boardPeople();
     const all: Person[] = await db.select("board_members", { in: { id: [r.old, r.new].filter(Boolean) } });
     const nameOf = (id: string | null) => (id && all.find((p) => p.id === id)?.name) || null;

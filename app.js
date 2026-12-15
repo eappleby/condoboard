@@ -3545,6 +3545,8 @@
     const people = boardMembers().slice().sort((a, b) => a.name.localeCompare(b.name));
     const m = managerMember();
     fillSelect($("bf-manager"), people, m ? m.id : "", "Nobody");
+    // Once someone is chosen the board can hand it on but not drop it.
+    if (m) $("bf-manager").querySelector('option[value=""]').remove();
     renderStripe();
     $("bf-manager-line").textContent = m
       ? m.name + " can change billing. Every board member is emailed if that changes."
@@ -3632,7 +3634,8 @@
     const row = { enabled: $("bf-on").checked, cards_enabled: $("bf-cards").checked, manager_person_id: $("bf-manager").value || null };
     if (row.enabled && !S.billing.enabled &&
         !confirm("Turn billing on? Invoices are emailed, and apartments on autopay are debited on each due date.")) return;
-    if (row.manager_person_id !== ((managerMember() || {}).id || null) &&
+    const was = (managerMember() || {}).id || null;
+    if (was && row.manager_person_id !== was &&
         !confirm("Change who manages billing? Every board member is emailed.")) return;
     try {
       const patch = await getStore().update("billing", (S.billing && S.billing.id) || 1, row);
